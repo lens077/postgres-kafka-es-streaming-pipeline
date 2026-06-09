@@ -21,6 +21,9 @@ spec:
             # 是否全量刷新
             - name: REINDEX_MODE
               value: "true"
+            # 全量+实时
+            - name: REINDEX_THEN_LIVE
+              value: "true"
             - name: REINDEX_TOPICS
               value: "orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail"
             - name: DB_HOST

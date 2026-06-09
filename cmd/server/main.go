@@ -39,27 +39,30 @@ func main() {
 		if err := reindexer.FullReindex(context.Background()); err != nil {
 			log.Fatalf("Full reindex failed: %v", err)
 		}
-		log.Println("Full reindex completed, exiting...")
-		return
+		log.Println("Full reindex completed successfully")
+
+		// 如果设置了 REINDEX_THEN_LIVE，继续运行实时同步
+		if !cfg.ReindexThenLive {
+			log.Println("REINDEX_THEN_LIVE=false, exiting after reindex...")
+			return
+		}
+		log.Println("REINDEX_THEN_LIVE=true, continuing with live sync...")
 	}
 
-	indexer, _ := es.NewIndexer(esClient)
-
-	// topics := []string{
-	// 	"ecommerce_cdc.orders.order_main",
-	// 	"ecommerce_cdc.orders.order_item",
-	// 	"ecommerce_cdc.orders.order_log",
-	// 	"ecommerce_cdc.products.skus",
-	// 	"ecommerce_cdc.products.spus",
-	// 	"ecommerce_cdc.products.sale_detail",
-	// }
-	topicsStr := cfg.ReindexTopics
-	if len(topicsStr) == 0 {
-		log.Println("No topics specified for reindexing, skipping")
+	// 实时同步模式或 REINDEX_THEN_LIVE 模式
+	indexer, err := es.NewIndexer(esClient)
+	if err != nil {
+		log.Fatalf("Indexer Init Error: %v", err)
 	}
-	topics := strings.Split(topicsStr, ",")
-	log.Printf("Starting full reindex for topics: %v", topics)
-	consumer := kafka.NewConsumer(cfg, topics, indexer)
+
+	// 使用 LiveTopics 配置实时同步的 Kafka Topic
+	liveTopicsStr := cfg.LiveTopics
+	if len(liveTopicsStr) == 0 {
+		log.Fatal("No live topics specified, set LIVE_TOPICS environment variable")
+	}
+	liveTopics := strings.Split(liveTopicsStr, ",")
+	log.Printf("Live sync topics: %v", liveTopics)
+	consumer := kafka.NewConsumer(cfg, liveTopics, indexer)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

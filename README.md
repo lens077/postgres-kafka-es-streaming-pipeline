@@ -211,38 +211,77 @@ go run cmd/main.go
 - ES 数据丢失需要从数据库重建
 - 数据一致性问题需要强制全量同步
 
+### 模式说明
+
+| 模式 | REINDEX_MODE | REINDEX_THEN_LIVE | 说明 |
+|------|--------------|-------------------|------|
+| 纯实时同步 | `false` | - | 直接启动实时同步，不执行全量同步 |
+| 纯全量同步 | `true` | `false` | 执行全量同步后退出（适用于 K8s Job） |
+| 全量+实时 | `true` | `true` | 先全量同步，再启动实时同步（适用于 K8s Deployment） |
+
+### 配置示例
+
 ```shell
-# 全量同步模式（从头写入 ES）
+# ============ K8s Deployment 部署（推荐）============
+# 先全量同步，再实时同步，服务不会退出
 export REINDEX_MODE=true
+export REINDEX_THEN_LIVE=true
 export REINDEX_TOPICS=orders.order_main,orders.order_item,products.skus
 
+# Kafka 和 ES 配置
+export KAFKA_BROKERS=my-cluster-kafka-bootstrap:9092
+export KAFKA_TOPIC_PREFIX=ecommerce_cdc.
+export LIVE_TOPICS=ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.products.skus
+export ES_ADDRESSES=http://elasticsearch:9200
+
 # 数据库连接配置
-export DB_HOST=localhost
+export DB_HOST=postgres.postgres.svc
 export DB_PORT=5432
 export DB_USER=postgres
 export DB_PASSWORD=your_password
 export DB_NAME=ecommerce
 
-# SSL 配置（根据需求选择模式）
-export DB_SSL_MODE=verify-full
-export DB_SSL_CERT=/path/to/client.crt
-export DB_SSL_KEY=/path/to/client.key
-export DB_SSL_ROOT_CERT=/path/to/ca.crt
+# 启动程序
+go run cmd/main.go
+```
+
+```shell
+# ============ K8s Job 部署（一次性任务）============
+# 仅执行全量同步，完成后退出
+export REINDEX_MODE=true
+export REINDEX_THEN_LIVE=false
+export REINDEX_TOPICS=orders.order_main,orders.order_item
+
+# 数据库连接配置
+export DB_HOST=postgres.postgres.svc
+export DB_PORT=5432
+export DB_USER=postgres
+export DB_PASSWORD=your_password
+export DB_NAME=ecommerce
 
 # 启动程序（全量同步完成后自动退出）
 go run cmd/main.go
 ```
 
+### 环境变量列表
+
 | 环境变量 | 说明 | 默认值 |
 |---------|------|--------|
-| REINDEX_MODE | 是否启用全量同步模式，设为 `true` 启用 | `false` |
-| REINDEX_TOPICS | 需要同步的表，格式：`schema.table`，多个用逗号分隔 | 空 |
+| REINDEX_MODE | 是否启用全量同步模式 | `false` |
+| REINDEX_THEN_LIVE | 全量同步完成后是否继续运行实时同步 | `false` |
+| REINDEX_TOPICS | 全量同步的表，格式：`schema.table` | 空 |
+| LIVE_TOPICS | 实时同步的 Kafka Topic（完整名称，带前缀） | 空 |
+| KAFKA_BROKERS | Kafka 服务器地址 | `localhost:9092` |
+| KAFKA_TOPIC_PREFIX | Kafka Topic 前缀 | `ecommerce_cdc.` |
+| KAFKA_GROUP_ID | Kafka Consumer Group ID | `es-sync-consumer` |
+| ES_ADDRESSES | Elasticsearch 地址 | `http://localhost:9200` |
+| ES_INDEX_PREFIX | ES 索引前缀 | `ecommerce_` |
 | DB_HOST | 数据库主机地址 | `localhost` |
 | DB_PORT | 数据库端口 | `5432` |
 | DB_USER | 数据库用户名 | `postgres` |
 | DB_PASSWORD | 数据库密码 | 空 |
 | DB_NAME | 数据库名称 | `postgres` |
-| DB_SSL_MODE | SSL 连接模式：`disable`、`require`、`verify-ca`、`verify-full` | `disable` |
+| DB_SSL_MODE | SSL 连接模式 | `disable` |
 | DB_SSL_CERT | SSL 客户端证书路径 | 空 |
 | DB_SSL_KEY | SSL 客户端私钥路径 | 空 |
 | DB_SSL_ROOT_CERT | SSL CA 根证书路径 | 空 |
@@ -257,7 +296,8 @@ go run cmd/main.go
 | `verify-full` | 使用 SSL 并验证证书与主机名匹配 | 需要 `DB_SSL_ROOT_CERT` |
 
 **注意**：
-- 全量同步完成后程序会自动退出，不会启动实时同步
+- `REINDEX_THEN_LIVE=true` 适用于 K8s Deployment，服务持续运行
+- `REINDEX_THEN_LIVE=false` 适用于 K8s Job，一次性任务执行后退出
 - 使用幂等写入，会覆盖 ES 中已存在的同名 ID 文档
 - 建议在低峰期执行全量同步，避免对生产数据库造成压力
 

@@ -18,9 +18,12 @@ type Config struct {
 	ESIndexPrefix string
 
 	// 全量重新索引配置
-	ReindexMode bool
-	// ReindexTopics 指定需要全量同步的表，格式: schema.table,schema.table2
+	ReindexMode   bool
 	ReindexTopics string
+	// ReindexThenLive: 全量同步完成后是否继续运行实时同步（适用于 K8s Deployment）
+	ReindexThenLive bool
+	// LiveTopics: 实时同步的 Kafka Topic 列表，逗号分隔（不带前缀）
+	LiveTopics string
 
 	// 数据库连接配置
 	DBHost        string
@@ -45,8 +48,10 @@ func Load() (*Config, error) {
 		ESPassword:    getEnv("ES_PASSWORD", ""),
 		ESIndexPrefix: getEnv("ES_INDEX_PREFIX", "ecommerce_"),
 
-		ReindexMode:   getEnvBool("REINDEX_MODE", false),
-		ReindexTopics: getEnv("REINDEX_TOPICS", "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail"),
+		ReindexMode:     getEnvBool("REINDEX_MODE", false),
+		ReindexTopics:   getEnv("REINDEX_TOPICS", "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail"),
+		ReindexThenLive: getEnvBool("REINDEX_THEN_LIVE", false),
+		LiveTopics:      getEnv("LIVE_TOPICS", "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail"),
 
 		DBHost:        getEnv("DB_HOST", "localhost"),
 		DBPort:        getEnv("DB_PORT", "5432"),
