@@ -24,7 +24,7 @@ func TestElasticsearchV9Full(t *testing.T) {
 		// Addresses: []string{"es.sumery.com"}, // 确保地址正确
 		// Addresses: []string{"127.0.0.1:9200"}, // 确保地址正确
 		Username: "elastic",
-		Password: "XwjLbwoaCLvuJ7PwaAWtBkNO",
+		Password: "oGubUGYjGH29xlOuCYuCOSvw",
 	})
 	if err != nil {
 		t.Fatalf("创建客户端失败: %s", err)

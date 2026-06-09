@@ -198,7 +198,7 @@ export KAFKA_TOPIC_PREFIX=ecommerce_cdc.
 # Elasticsearch 配置
 export ES_ADDRESSES=http://localhost:9200
 export ES_USERNAME=elastic
-export ES_PASSWORD=XwjLbwoaCLvuJ7PwaAWtBkNO
+export ES_PASSWORD=oGubUGYjGH29xlOuCYuCOSvw
 export ES_INDEX_PREFIX=ecommerce_
 
 # 启动程序
@@ -223,6 +223,12 @@ export DB_USER=postgres
 export DB_PASSWORD=your_password
 export DB_NAME=ecommerce
 
+# SSL 配置（根据需求选择模式）
+export DB_SSL_MODE=verify-full
+export DB_SSL_CERT=/path/to/client.crt
+export DB_SSL_KEY=/path/to/client.key
+export DB_SSL_ROOT_CERT=/path/to/ca.crt
+
 # 启动程序（全量同步完成后自动退出）
 go run cmd/main.go
 ```
@@ -236,6 +242,19 @@ go run cmd/main.go
 | DB_USER | 数据库用户名 | `postgres` |
 | DB_PASSWORD | 数据库密码 | 空 |
 | DB_NAME | 数据库名称 | `postgres` |
+| DB_SSL_MODE | SSL 连接模式：`disable`、`require`、`verify-ca`、`verify-full` | `disable` |
+| DB_SSL_CERT | SSL 客户端证书路径 | 空 |
+| DB_SSL_KEY | SSL 客户端私钥路径 | 空 |
+| DB_SSL_ROOT_CERT | SSL CA 根证书路径 | 空 |
+
+### SSL 模式说明
+
+| 模式 | 说明 | 证书要求 |
+|------|------|---------|
+| `disable` | 不使用 SSL（默认） | 无 |
+| `require` | 使用 SSL 但不验证服务器证书 | 无 |
+| `verify-ca` | 使用 SSL 并验证服务器证书由受信任 CA 签发 | 需要 `DB_SSL_ROOT_CERT` |
+| `verify-full` | 使用 SSL 并验证证书与主机名匹配 | 需要 `DB_SSL_ROOT_CERT` |
 
 **注意**：
 - 全量同步完成后程序会自动退出，不会启动实时同步

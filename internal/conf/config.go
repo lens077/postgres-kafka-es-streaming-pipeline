@@ -23,11 +23,15 @@ type Config struct {
 	ReindexTopics string
 
 	// 数据库连接配置
-	DBHost     string
-	DBPort     string
-	DBUser     string
-	DBPassword string
-	DBName     string
+	DBHost        string
+	DBPort        string
+	DBUser        string
+	DBPassword    string
+	DBName        string
+	DBSSLMode     string
+	DBSSLCert     string
+	DBSSLKey      string
+	DBSSLRootCert string
 }
 
 func Load() (*Config, error) {
@@ -44,11 +48,15 @@ func Load() (*Config, error) {
 		ReindexMode:   getEnvBool("REINDEX_MODE", false),
 		ReindexTopics: getEnv("REINDEX_TOPICS", "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail"),
 
-		DBHost:     getEnv("DB_HOST", "localhost"),
-		DBPort:     getEnv("DB_PORT", "5432"),
-		DBUser:     getEnv("DB_USER", "postgres"),
-		DBPassword: getEnv("DB_PASSWORD", ""),
-		DBName:     getEnv("DB_NAME", "postgres"),
+		DBHost:        getEnv("DB_HOST", "localhost"),
+		DBPort:        getEnv("DB_PORT", "5432"),
+		DBUser:        getEnv("DB_USER", "postgres"),
+		DBPassword:    getEnv("DB_PASSWORD", ""),
+		DBName:        getEnv("DB_NAME", "postgres"),
+		DBSSLMode:     getEnv("DB_SSL_MODE", "disable"),
+		DBSSLCert:     getEnv("DB_SSL_CERT", ""),
+		DBSSLKey:      getEnv("DB_SSL_KEY", ""),
+		DBSSLRootCert: getEnv("DB_SSL_ROOT_CERT", ""),
 	}, nil
 }
 

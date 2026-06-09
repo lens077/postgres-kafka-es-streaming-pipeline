@@ -33,16 +33,21 @@ spec:
               value: "msdnmm"
             - name: DB_NAME
               value: "ecommerce"
+            - name: DB_SSL_MODE
+              value: "require"
+            - name: DB_SSL_ROOT_CERT
+              value: "./ca.crt"
             - name: ES_ADDRESSES
               value: "http://elasticsearch-es-internal-http.elastic-stack.svc:9200"
             - name: ES_USERNAME
               value: "elastic"
             - name: ES_PASSWORD
-              value: "XwjLbwoaCLvuJ7PwaAWtBkNO"
+              value: "oGubUGYjGH29xlOuCYuCOSvw"
             - name: ES_INDEX_PREFIX
               value: "ecommerce_"
             - name: KAFKA_BROKERS
-              value: "my-cluster-kafka-plain-bootstrap.kafka.svc:9092"
+#              value: "my-cluster-kafka-plain-bootstrap.kafka.svc:9092"
+              value: "my-cluster-kafka-bootstrap.kafka.svc:9092"
             - name: KAFKA_GROUP_ID
               value: "es-sync-consumer"
             - name: KAFKA_TOPIC_PREFIX

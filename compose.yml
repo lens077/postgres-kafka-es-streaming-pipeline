@@ -3,7 +3,7 @@ services:
     environment:
       - ES_ADDRESSES=es.sumery.com
       - ES_USERNAME=elastic
-      - ES_PASSWORD=XwjLbwoaCLvuJ7PwaAWtBkNO
+      - ES_PASSWORD=oGubUGYjGH29xlOuCYuCOSvw
       - ES_INDEX_PREFIX="ecommerce_"
       - KAFKA_BROKERS=kafka.sumery.com:9092
       - KAFKA_GROUP_ID="es-sync-consumer"
