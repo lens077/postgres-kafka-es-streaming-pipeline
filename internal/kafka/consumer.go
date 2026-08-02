@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -36,10 +37,13 @@ func (c *Consumer) Run(ctx context.Context) error {
 	for {
 		msg, err := c.reader.FetchMessage(ctx)
 		if err != nil {
-			if err == io.EOF || err == context.Canceled {
+			if errors.Is(err, context.Canceled) {
 				return nil
 			}
-			return err
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("Kafka reader closed: %w", err)
+			}
+			return fmt.Errorf("fetch Kafka message: %w", err)
 		}
 
 		// 处理消息并根据结果决定是否提交 Offset
@@ -54,6 +58,10 @@ func (c *Consumer) Run(ctx context.Context) error {
 			log.Printf("Offset commit failed: %v", err)
 		}
 	}
+}
+
+func (c *Consumer) Close() error {
+	return c.reader.Close()
 }
 
 func (c *Consumer) processMessage(ctx context.Context, msg kafka.Message) error {

@@ -23,6 +23,39 @@ type Reindexer struct {
 }
 
 func NewReindexer(cfg *conf.Config, esClient *elasticsearch.TypedClient) (*Reindexer, error) {
+	db, err := openDatabase(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+
+	indexer, err := es.NewIndexer(esClient)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to create indexer: %w", err)
+	}
+
+	return &Reindexer{db: db, indexer: indexer, config: cfg}, nil
+}
+
+func Check(ctx context.Context, cfg *conf.Config) error {
+	db, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	if err := db.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
+}
+
+func openDatabase(cfg *conf.Config) (*sql.DB, error) {
 	connStr := fmt.Sprintf(
 		"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
 		cfg.DBHost, cfg.DBPort, cfg.DBUser, cfg.DBPassword, cfg.DBName, cfg.DBSSLMode,
@@ -45,17 +78,7 @@ func NewReindexer(cfg *conf.Config, esClient *elasticsearch.TypedClient) (*Reind
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
-
-	if err := db.Ping(); err != nil {
-		return nil, fmt.Errorf("failed to ping database: %w", err)
-	}
-
-	indexer, err := es.NewIndexer(esClient)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create indexer: %w", err)
-	}
-
-	return &Reindexer{db: db, indexer: indexer, config: cfg}, nil
+	return db, nil
 }
 
 func (r *Reindexer) Close() {

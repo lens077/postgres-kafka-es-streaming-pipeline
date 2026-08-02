@@ -1,8 +1,10 @@
 package conf
 
 import (
+	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -35,9 +37,26 @@ type Config struct {
 	DBSSLCert     string
 	DBSSLKey      string
 	DBSSLRootCert string
+
+	DependencyRetryInitialDelay time.Duration
+	DependencyRetryMaxDelay     time.Duration
+	DependencyProbeTimeout      time.Duration
 }
 
 func Load() (*Config, error) {
+	initialDelay, err := getEnvDuration("DEPENDENCY_RETRY_INITIAL_DELAY", time.Second)
+	if err != nil {
+		return nil, err
+	}
+	maxDelay, err := getEnvDuration("DEPENDENCY_RETRY_MAX_DELAY", 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	probeTimeout, err := getEnvDuration("DEPENDENCY_PROBE_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		KafkaBrokers:     getEnvSlice("KAFKA_BROKERS", []string{"localhost:9092"}),
 		KafkaGroupID:     getEnv("KAFKA_GROUP_ID", "es-sync-consumer"),
@@ -62,6 +81,10 @@ func Load() (*Config, error) {
 		DBSSLCert:     getEnv("DB_SSL_CERT", ""),
 		DBSSLKey:      getEnv("DB_SSL_KEY", ""),
 		DBSSLRootCert: getEnv("DB_SSL_ROOT_CERT", ""),
+
+		DependencyRetryInitialDelay: initialDelay,
+		DependencyRetryMaxDelay:     maxDelay,
+		DependencyProbeTimeout:      probeTimeout,
 	}, nil
 }
 
@@ -81,7 +104,29 @@ func getEnv(key, fallback string) string {
 
 func getEnvSlice(key string, fallback []string) []string {
 	if v := os.Getenv(key); v != "" {
-		return strings.Split(v, ",")
+		var values []string
+		for _, value := range strings.Split(v, ",") {
+			if value = strings.TrimSpace(value); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
 	}
 	return fallback
+}
+
+func getEnvDuration(key string, fallback time.Duration) (time.Duration, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("parse %s: %w", key, err)
+	}
+	if duration <= 0 {
+		return 0, fmt.Errorf("%s must be positive", key)
+	}
+	return duration, nil
 }

@@ -182,6 +182,20 @@ kubectl create secret docker-registry tcr-registry-secret \
 - Kafka Lib: [github.com/segmentio/kafka-go](https://github.com/segmentio/kafka-go)。
 - ES Lib: [github.com/elastic/go-elasticsearch/v9](https://github.com/elastic/go-elasticsearch/v9)。
 
+### 启动依赖等待
+
+服务启动时会先检查 Elasticsearch；启用全量重建时还会检查 PostgreSQL；进入实时同步前会检查 Kafka。依赖暂未就绪不会让进程退出，而是以有上限的指数退避持续重试。Kafka 消费连接在运行期断开时，服务会关闭旧消费者并重新创建连接。
+
+默认值如下，可通过环境变量调整：
+
+```shell
+DEPENDENCY_RETRY_INITIAL_DELAY=1s
+DEPENDENCY_RETRY_MAX_DELAY=30s
+DEPENDENCY_PROBE_TIMEOUT=5s
+```
+
+Deployment 无需依赖启动顺序；收到 `SIGTERM` 或 `SIGINT` 后，等待和消费会立即取消。
+
 Bulk Indexing: 采用 esutil.BulkIndexer 提高写入吞吐，配置 10s 或 5MB 的刷新阈值。
 
 Index Auto-Creation: 内部逻辑根据 Topic 映射自动创建 ecommerce_ 前缀索引。

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,18 +15,28 @@ import (
 	"postgres-kafka-es-streaming-pipeline/internal/es"
 )
 
-func TestElasticsearchV9Full(t *testing.T) {
+func TestElasticsearchV9FullIntegration(t *testing.T) {
+	if os.Getenv("RUN_ES_INTEGRATION_TEST") != "1" {
+		t.Skip("set RUN_ES_INTEGRATION_TEST=1 to run against a dedicated Elasticsearch instance")
+	}
+
+	addresses := strings.Split(os.Getenv("TEST_ES_ADDRESSES"), ",")
+	if len(addresses) == 0 || addresses[0] == "" {
+		t.Fatal("TEST_ES_ADDRESSES is required")
+	}
+	username := os.Getenv("TEST_ES_USERNAME")
+	password := os.Getenv("TEST_ES_PASSWORD")
+	if username == "" || password == "" {
+		t.Fatal("TEST_ES_USERNAME and TEST_ES_PASSWORD are required")
+	}
+
 	ctx := context.Background()
 	indexName := "test_sale_details_v9"
 
-	// 1. 初始化客户端
-	// 使用你提供的密码和配置
 	client, err := elasticsearch.NewTypedClient(elasticsearch.Config{
-		Addresses: []string{"192.168.3.110:443"}, // 确保地址正确
-		// Addresses: []string{"es.sumery.com"}, // 确保地址正确
-		// Addresses: []string{"127.0.0.1:9200"}, // 确保地址正确
-		Username: "elastic",
-		Password: "oGubUGYjGH29xlOuCYuCOSvw",
+		Addresses: addresses,
+		Username:  username,
+		Password:  password,
 	})
 	if err != nil {
 		t.Fatalf("创建客户端失败: %s", err)
