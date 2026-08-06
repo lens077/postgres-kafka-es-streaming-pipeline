@@ -16,7 +16,7 @@
 
 - 断点续传(Offset 管理):使用 CommitInterval: 0。 在 processMessage 成功将数据放入 BulkIndexer 队列后立即调用 CommitMessages。虽然 Bulk 是异步的，但在 CDC 最终一致性场景下，配合索引操作的幂等性(始终以 DB 主键作为 ES ID)，这能平衡性能与安全性。如果程序在 Bulk 刷新前崩溃，重启后 Kafka 会重发该位移后的消息，ES 侧执行相同的 Upsert，结果保持一致。
 
-- 最终一致性(按序与幂等):代码逻辑直接从 Debezium 的 payload.after 提取数据。
+- 最终一致性(按文档有序与幂等):代码逻辑直接从 Debezium 的 payload.after 提取数据；同一 ES 文档的写入和删除会稳定路由到同一个单 worker 批量队列。
 
 - 幂等性: indexer.go 中强制指定 Action: "index" 且指定 DocumentID。这意味着无论重试多少次，同一 ID 的文档只会有最新的一份。
 
@@ -108,10 +108,13 @@ spec:
     # 启用 Debezium 的 ExtractNewRecordState 转换器
     transforms: unwrap
     transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
-    # 删除记录时，在消息中添加 __deleted: true 标志
-    transforms.unwrap.delete.handling.mode: rewrite
-    # 发生更新时，如果数据没变是否丢弃 (默认 false)
-    transforms.unwrap.drop.tombstones: true
+
+    # 删除处理：去掉 tombstone，改为在消息里加 __deleted: true 字段
+    # ⚠️ Debezium 3.x 起，旧的 delete.handling.mode 和 drop.tombstones 已合并为本项。
+    #    旧名会被 Kafka Connect **静默忽略**（不报错、无告警），回落到默认值
+    #    tombstone，导致删除事件变成 null value 消息、被本项目消费者跳过，
+    #    **删除永远同步不到 ES**。详见下方「删除事件处理」小节。
+    transforms.unwrap.delete.tombstone.handling.mode: rewrite
 
     # 时间戳处理 (可选)
     # 将时间戳转为符合 ISO8601 的字符串，方便 ES 自动识别日期, 解决时间戳精度问题 (转换为 Connect 标准格式)
@@ -196,7 +199,7 @@ DEPENDENCY_PROBE_TIMEOUT=5s
 
 Deployment 无需依赖启动顺序；收到 `SIGTERM` 或 `SIGINT` 后，等待和消费会立即取消。
 
-Bulk Indexing: 采用 esutil.BulkIndexer 提高写入吞吐，配置 10s 或 5MB 的刷新阈值。
+Bulk Indexing: 采用 4 个 `esutil.BulkIndexer` 提高写入吞吐，每个实例只有 1 个 worker，刷新阈值为 1s 或 5MB。
 
 Index Auto-Creation: 内部逻辑根据 Topic 映射自动创建 ecommerce_ 前缀索引。
 
@@ -324,7 +327,141 @@ go run cmd/main.go
 | Go Client     | map[string]interface{}             | 经过逻辑解析与校验          |
 | Elasticsearch | total_amount: 650.5 (float/double) | 最终可检索数值            |
 
+# 删除事件处理
+
+> 2026-08-06 实测发现并修复的缺陷,部署前务必确认配置正确。
+
+`ExtractNewRecordState` 在 Debezium 3.x 把删除相关的两个旧选项合并重命名了:
+
+| 旧选项(3.x 已移除) | 现选项 |
+|---|---|
+| `transforms.unwrap.delete.handling.mode` | `transforms.unwrap.delete.tombstone.handling.mode` |
+| `transforms.unwrap.drop.tombstones` | 同上(合并) |
+
+取值语义:
+
+| 取值 | 行为 |
+|---|---|
+| `drop` | 删除事件和 tombstone 都不发 |
+| `tombstone`(**默认**) | 每个删除事件只留一条 tombstone(null value) |
+| `rewrite` | 去掉 tombstone,加 `__deleted: true` 字段 ← **本项目需要这个** |
+| `rewrite-with-tombstone` | 保留 tombstone 且加 `__deleted` 字段 |
+
+## 为什么用错了很难发现
+
+三件事叠在一起,形成一条完全静默的失败链:
+
+1. **Kafka Connect 对未知的 SMT 配置不发任何告警**。写错的选项名不会报错,也不会出现在 `isn't a known config` 之类的日志里(实测该告警数为 0),直接被忽略。
+2. 于是回落到默认的 `tombstone`,删除事件在 Kafka 里表现为 **null value 消息**。
+3. 而本项目消费者 `internal/kafka/consumer.go` 开头就是:
+   ```go
+   if len(msg.Value) == 0 {
+       return nil     // 空值消息直接跳过,位移照常提交
+   }
+   ```
+   tombstone 被跳过,位移正常推进,**LAG 归零、无任何报错**。
+
+净效果:**删除永远同步不到 ES**,库里删掉的行在 ES 中变成孤儿文档,而所有监控指标都显示健康。
+
+**全量重建修不掉这个问题** —— reindex 只按 DB 现有行写入 ES,不会删除 ES 中多余的文档。孤儿只能手工清理:
+
+```bash
+curl -X DELETE -u elastic:<pw> "http://<es>:9200/<index>/_doc/<id>"
+```
+
+## 消费者侧的兜底(2026-08-07 加固)
+
+上面的连接器配置是第一道防线,但**不能依赖它永远正确** —— 配置一旦被改回默认值、或换一个连接器,tombstone 就会重新出现。所以 `internal/kafka/consumer.go` 里加了兜底:遇到 tombstone 时从 `msg.Key` 取出主键去删除 ES 文档,而不是跳过。
+
+实现要点:
+
+**tombstone 有两种字节形态**,取决于 `value.converter`:
+
+| 形态 | 来源 |
+|---|---|
+| 零长度 | 原始 null value(如 ByteArrayConverter) |
+| 字面量 `null`(4 字节) | **JsonConverter**,本项目用的就是这个 |
+
+只判断 `len(msg.Value) == 0` **会漏掉后者** —— 这是实测踩到的:消息被当普通记录解析成 nil map,最终落到「No ID found」分支静默跳过,现象与完全不处理 tombstone 一模一样。判断逻辑见 `isTombstone()`。
+
+**key 也有两种形态**,取决于 `key.converter.schemas.enable`:
+
+```
+true(Kafka Connect 默认): {"schema":{...},"payload":{"id":6}}
+false:                    {"id":6}
+```
+
+`extractKeyID()` 两种都兼容。注意它用 `json.Decoder.UseNumber()` 而非默认的 float64 解码 —— 主键是 bigint,经 float64 承接后 `fmt.Sprint` 会对大数输出科学计数法(`1234567890123` → `"1.234567890123e+12"`),拿去当 ES 的 `_id` 就删错文档了。同样的处理也应用到了消息 value 的解析上。
+
+**删除改走 BulkIndexer**。原先 `IndexDocument` 异步入队、`DeleteDocument` 立即执行,对同一文档「先写后删」时删除会赶在批量写入之前,然后那条写入把已删文档又建回来。两者进同一队列后不再必然乱序;同时 404(文档本就不存在)在 `OnFailure` 里放行,不再当错误上报。
+
+### 按文档 ID 分片路由（方案 B）
+
+`internal/es/indexer.go` 内部持有 4 个 `BulkIndexer`，且每个实例的 `NumWorkers=1`。写入和删除都以相同的稳定路由规则选择实例：
+
+```text
+shard = FNV-1a(documentID) % 4
+```
+
+因此同一个文档 ID 永远进入同一条单 worker 队列，`index` 与 `delete` 按调用加入顺序发送到 ES；不同 ID 则分散到 4 条队列并行批量刷新。`Indexer` 对外接口不变，关闭时会依次冲刷并关闭所有内部实例。
+
+这只解决进程内、同一 `Indexer` 实例中由多 worker 导致的同文档乱序；Kafka 的至少一次投递，以及多副本同时写同一文档等跨进程场景，仍应通过 Kafka 分区策略或 ES 外部版本控制处理。
+
+**验证方式**:把连接器改回 `delete.tombstone.handling.mode: tombstone`,插入再删除一行,日志应出现
+
+```
+Tombstone at offset 11: deleting ecommerce_products_spus/_doc/9
+```
+
+且该文档在 ES 中 `found: false`。测完记得把连接器改回 `rewrite`。
+
+## 排查手法
+
+SMT 的可用配置项可以直接从 Connect 的 validate 端点问出来,比翻文档可靠 —— 传入**含 transforms 的完整配置**,返回的 `configs` 里会列出所有 `transforms.<别名>.*` 定义,不在列表里的就是会被静默忽略的:
+
+```bash
+kubectl -n kafka exec my-connect-cluster-connect-0 -- \
+  curl -s -X PUT -H "Content-Type: application/json" --data @config.json \
+  http://localhost:8083/connector-plugins/io.debezium.connector.postgresql.PostgresConnector/config/validate \
+  | python3 -c "import sys,json; d=json.load(sys.stdin); \
+      print([c['definition']['name'] for c in d['configs'] if c['definition']['name'].startswith('transforms.')])"
+```
+
 # 验证与调试
+
+## 全量与断点续传的验证方法
+
+> 2026-08-06 实测通过,步骤记录如下,便于复现。
+
+**关键前提**:默认部署是 `REINDEX_MODE=true` + `REINDEX_THEN_LIVE=true`,**每次重启都会先跑全量**。这会掩盖断点续传的效果 —— 新数据会被全量直接从 PG 拉走,无法证明是 Kafka 续传的。所以两个测试必须分开做。
+
+### 全量重建
+
+删掉一个 ES 索引再重启,验证能否从 PG 完整重建:
+
+```bash
+curl -X DELETE -u elastic:<pw> "http://<es>:9200/ecommerce_products_spus"
+kubectl -n default rollout restart deploy/postgres-kafka-es-streaming-pipeline
+```
+
+日志中应出现 `Dynamic creation: index ... not found, creating...` 与 `Finished reindexing N documents`,且 N 与 DB 行数一致。
+
+### 断点续传
+
+先关掉全量,让 ES 的写入**只可能来自 Kafka**,结果才无歧义:
+
+```bash
+kubectl -n default set env deploy/postgres-kafka-es-streaming-pipeline REINDEX_MODE=false
+kubectl -n default scale deploy/postgres-kafka-es-streaming-pipeline --replicas=0   # 制造断点
+# —— 此时向 PG 写入测试数据 ——
+kubectl -n kafka exec my-cluster-dual-role-0 -- \
+  bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group es-sync-consumer
+#   期望:LOG-END-OFFSET 增加、CURRENT-OFFSET 不变、LAG > 0(消息被缓冲、位移被保留)
+kubectl -n default scale deploy/postgres-kafka-es-streaming-pipeline --replicas=1
+#   期望:LAG 回到 0,且 ES 中出现该数据 —— 由于全量已关闭,唯一来源只能是 Kafka
+kubectl -n default set env deploy/postgres-kafka-es-streaming-pipeline REINDEX_MODE=true   # 恢复
+```
+
 ## 检查 Kafka 消息
 使用 Strimzi 临时容器检查 Topic 中是否存在数据: 
 

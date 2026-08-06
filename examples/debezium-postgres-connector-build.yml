@@ -7,6 +7,11 @@ metadata:
     # 关键注解：启用 KafkaConnector CRD 来管理连接器
     strimzi.io/use-connector-resources: "true"
 spec:
+  # 构建容器权限
+  template:
+    buildContainer:
+      securityContext:
+        privileged: true
   version: 4.2.0
   replicas: 1
   # kafka bootstrap地址
@@ -38,6 +43,7 @@ spec:
       - name: debezium-postgres-connector
         artifacts:
           - type: tgz
-            url: https://repo1.maven.org/maven2/io/debezium/debezium-connector-postgres/3.5.0.Final/debezium-connector-postgres-3.5.0.Final-plugin.tar.gz
+            #url: https://repo1.maven.org/maven2/io/debezium/debezium-connector-postgres/3.5.0.Final/debezium-connector-postgres-3.5.0.Final-plugin.tar.gz
+            url: https://repo1.maven.org/maven2/io/debezium/debezium-connector-postgres/3.7.0.Alpha1/debezium-connector-postgres-3.7.0.Alpha1-plugin.tar.gz
             #sha512sum: 962a12151bdf9a5a30627eebac739955a4fd95a08d373b86bdcea2b4d0c27dd6e1edd5cb548045e115e33a9e69b1b2a352bee24df035a0447cb820077af00c03
 

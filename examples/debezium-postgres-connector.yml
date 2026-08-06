@@ -31,16 +31,29 @@ spec:
     # 将 Decimal 转换为 float64，这样 应用 读到就是数字
     decimal.handling.mode: "double"
 
-    binary.handling.mode: utf8
-
     # 消息展平 SMT (解决结构解析问题)
     # 启用 Debezium 的 ExtractNewRecordState 转换器
     transforms: unwrap
     transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
-    # 删除记录时，在消息中添加 __deleted: true 标志
-    transforms.unwrap.delete.handling.mode: rewrite
-    # 发生更新时，如果数据没变是否丢弃 (默认 false)
-    transforms.unwrap.drop.tombstones: true
+
+    # ── 2026-08-06 修正：删除事件此前被静默丢弃（实测复现） ──────────────────────
+    #
+    # 原先这两行在 Debezium 3.x 里都已不存在，被合并重命名为下面这一个：
+    #     transforms.unwrap.delete.handling.mode: rewrite
+    #     transforms.unwrap.drop.tombstones: true
+    #
+    # 而 **Kafka Connect 对未知的 SMT 配置不发任何告警**，它们被静默忽略，
+    # 回落到默认值 `tombstone` —— 每个删除事件只产生一条 null value 的 tombstone。
+    #
+    # 与本项目消费者的交互后果（internal/kafka/consumer.go:68）：
+    #     if len(msg.Value) == 0 { return nil }
+    # tombstone 的 Value 为空，直接跳过并提交位移 —— **删除永远同步不到 ES，
+    # 且全程无任何报错**，ES 里留下库中已删除的孤儿文档。
+    # 注意全量重建也修不掉：reindex 只按 DB 现有行写入，不会删除 ES 中的多余文档。
+    #
+    # `rewrite` 的语义是「去掉 tombstone，加 `__deleted: true` 字段」，
+    # 正对应 consumer.go:81 的判断分支。
+    transforms.unwrap.delete.tombstone.handling.mode: rewrite
 
     # 时间戳处理 (可选)
     # 将时间戳转为符合 ISO8601 的字符串，方便 ES 自动识别日期, 解决时间戳精度问题 (转换为 Connect 标准格式)
