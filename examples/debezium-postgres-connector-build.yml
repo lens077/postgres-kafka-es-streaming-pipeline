@@ -25,7 +25,7 @@ spec:
     database.hostname: "postgres-service-host"
     database.port: "5432"
     database.user: "postgres"
-    database.password: "password"
+    database.<REDACTED-20260817>: "<REDACTED-20260817>"
     database.dbname: "postgres"
     topic.prefix: "ecommerce_cdc"
 
