@@ -30,7 +30,8 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 - `deploy/postgres/bootstrap.sql`：publication 和最小读取权限示例。
 - `deploy/elasticsearch/`：index template 与目标索引初始化 Job。
 - `deploy/reindex/job.yml`：独立全量重建 Job。
-- `tests/acceptance/verify.sh`：insert/update/bigint/delete 迁移验收。
+- `tests/manifest_contract_test.go`：锁定主键、覆盖、删除、顺序和显式索引映射配置。
+- `tests/acceptance/verify.sh`：insert/update/bigint/delete 端到端迁移验收。
 
 ## 版本
 
