@@ -126,10 +126,11 @@ func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 	schema := parts[0]
 	table := parts[1]
 
-	indexName := pkg.TopicToIndex(
+	indexName := pkg.TopicToVersionedIndex(
 		r.config.KafkaTopicPrefix+topic,
 		r.config.KafkaTopicPrefix,
 		r.config.ESIndexPrefix,
+		r.config.ESIndexSuffix,
 	)
 
 	log.Printf("Reindexing table %s.%s to index %s", schema, table, indexName)

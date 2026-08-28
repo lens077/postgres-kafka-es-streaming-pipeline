@@ -85,7 +85,7 @@ func TestProductionCDCConnectorContract(t *testing.T) {
 		"max.in.flight.requests":                        "1",
 		"transforms.extractKey.type":                    "org.apache.kafka.connect.transforms.ExtractField$Key",
 		"transforms.extractKey.field":                   "id",
-		"external.resource.usage":                       "INDEX",
+		"external.resource.usage":                       "ALIAS_INDEX",
 		"errors.tolerance":                              "none",
 		"errors.deadletterqueue.context.headers.enable": "true",
 	})

@@ -14,8 +14,9 @@ type Config struct {
 	ESAddresses []string
 	ESUsername  string
 	ESPassword  string
-	// ESIndexPrefix 转换后的 ES 索引前缀，例如 "ecommerce_"
+	// ESIndexPrefix 和 ESIndexSuffix 共同生成全量重建目标索引。
 	ESIndexPrefix string
+	ESIndexSuffix string
 
 	// ReindexTopics 是独立 Job 要扫描的 schema.table 列表。
 	ReindexTopics string
@@ -57,6 +58,7 @@ func Load() (*Config, error) {
 		ESUsername:    getEnv("ES_USERNAME", "elastic"),
 		ESPassword:    getEnv("ES_PASSWORD", ""),
 		ESIndexPrefix: getEnv("ES_INDEX_PREFIX", "ecommerce_"),
+		ESIndexSuffix: getEnv("ES_INDEX_SUFFIX", ""),
 
 		ReindexTopics: getEnv("REINDEX_TOPICS", ""),
 

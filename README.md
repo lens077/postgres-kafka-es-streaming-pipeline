@@ -120,7 +120,15 @@ kubectl -n ecommerce logs -f job/ecommerce-es-reindex
 kubectl -n ecommerce wait job/ecommerce-es-reindex --for=condition=Complete --timeout=30m
 ```
 
-注意：reindex 只写入 PostgreSQL 当前存在的行，不会清除 ES 孤儿文档。需要严格重建时，应创建新索引、执行 reindex、校验计数，再原子切换 alias；不要在原索引上边删边重建。
+reindex 必须设置唯一的 `ES_INDEX_SUFFIX`，例如 `_v20260828`，并写入新索引。完成计数与抽样校验后用 alias 原子切换：
+
+```bash
+ES_URL='http://elasticsearch.search.svc:9200' \
+ES_INDEX_SUFFIX='_v20260828' \
+./scripts/switch-aliases.sh
+```
+
+实时 Sink 写入固定 alias，禁止直接写版本化索引名。该流程会自然排除旧索引中的孤儿文档；旧版本索引在观察期结束后再人工删除。全量扫描期间仍可能产生新 CDC 事件，因此正式切换前必须暂停 Sink、记录 lag、完成 reindex、恢复 Sink 并等待 lag 归零后再切 alias。
 
 ## 验收
 

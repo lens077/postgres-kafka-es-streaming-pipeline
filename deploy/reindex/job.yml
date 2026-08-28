@@ -23,6 +23,10 @@ spec:
               value: ecommerce_cdc.
             - name: ES_INDEX_PREFIX
               value: ecommerce_
+            # Set a unique value per rebuild, for example _v20260828. Never run
+            # a full rebuild against the live index names.
+            - name: ES_INDEX_SUFFIX
+              value: _replace-with-version
             - name: DB_HOST
               value: pg-main-rw.postgresql.svc
             - name: DB_PORT

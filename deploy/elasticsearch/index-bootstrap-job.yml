@@ -16,6 +16,8 @@ spec:
           env:
             - name: ES_URL
               value: http://elasticsearch.search.svc:9200
+            - name: ES_INDEX_SUFFIX
+              value: _replace-with-version
             - name: ES_USERNAME
               valueFrom:
                 secretKeyRef:

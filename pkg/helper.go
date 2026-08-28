@@ -8,6 +8,9 @@ func TopicToIndex(topic, prefix, targetPrefix string) string {
 	if prefix != "" {
 		s = strings.TrimPrefix(topic, prefix)
 	}
-	// 替换点号为下划线，符合 ES 命名规范
 	return targetPrefix + strings.ReplaceAll(s, ".", "_")
+}
+
+func TopicToVersionedIndex(topic, prefix, targetPrefix, suffix string) string {
+	return TopicToIndex(topic, prefix, targetPrefix) + suffix
 }

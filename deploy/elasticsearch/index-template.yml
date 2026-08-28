@@ -45,13 +45,15 @@ data:
       }
     }
     JSON
-    for index in \
+    : "${ES_INDEX_SUFFIX:?set ES_INDEX_SUFFIX, for example _v20260828}"
+    for alias in \
       ecommerce_orders_order_main \
       ecommerce_orders_order_item \
       ecommerce_orders_order_log \
       ecommerce_products_skus \
       ecommerce_products_spus \
       ecommerce_products_sale_detail; do
+      index="${alias}${ES_INDEX_SUFFIX}"
       code=$(curl -sS -o /tmp/es-response -w '%{http_code}' $auth -X PUT "${ES_URL}/${index}")
       if [ "$code" != "200" ] && [ "$code" != "400" ]; then
         cat /tmp/es-response >&2

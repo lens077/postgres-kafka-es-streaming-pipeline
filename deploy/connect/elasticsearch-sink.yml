@@ -44,7 +44,7 @@ spec:
 
     # Connector 14.1.5+ supports explicit one-to-one resource mappings without a
     # topic-mutating SMT. Every target index must exist before the task starts.
-    external.resource.usage: INDEX
+    external.resource.usage: ALIAS_INDEX
     topic.to.external.resource.mapping: ecommerce_cdc.orders.order_main:ecommerce_orders_order_main,ecommerce_cdc.orders.order_item:ecommerce_orders_order_item,ecommerce_cdc.orders.order_log:ecommerce_orders_order_log,ecommerce_cdc.products.skus:ecommerce_products_skus,ecommerce_cdc.products.spus:ecommerce_products_spus,ecommerce_cdc.products.sale_detail:ecommerce_products_sale_detail
 
     errors.tolerance: none
