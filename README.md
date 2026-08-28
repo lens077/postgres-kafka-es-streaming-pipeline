@@ -130,6 +130,7 @@ go test ./...
 go vet ./...
 go build ./cmd/reindex
 bash -n tests/acceptance/verify.sh
+./scripts/validate-manifests.sh
 ```
 
 端到端验收必须使用独立测试 schema、publication、slot、topic 和 index。先创建测试表和 `ecommerce_cdc_acceptance` publication，再 apply `tests/acceptance/connectors.yml`，不要把测试表加入生产 publication：
