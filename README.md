@@ -73,7 +73,16 @@ reindex Job 所在的 `ecommerce` namespace 需要等价的 `username`、`passwo
 - 数据库、schema、table 列表
 - Connector 目标索引 mapping
 
-然后执行：
+先运行 preflight。它会在 context、Strimzi CRD、namespace、Kafka/ES 可达性或 PostgreSQL logical WAL 不符合时拒绝继续：
+
+```bash
+EXPECTED_CONTEXT='<目标 context>' \
+KAFKA_BOOTSTRAP='<实际 bootstrap host:port>' \
+ES_URL='<实际 Elasticsearch URL>' \
+./scripts/preflight.sh
+```
+
+通过后执行：
 
 ```bash
 # 1. 管理员创建 publication，并为 debezium_user 授权
