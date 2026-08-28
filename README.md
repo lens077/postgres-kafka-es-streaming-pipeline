@@ -53,7 +53,7 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 5. `kafka` namespace 中已有 `tcr-registry-secret`，用于推送 Connect build 镜像。
 6. 凭据通过 Secret 或 ExternalSecret 创建，不提交真实值。
 
-示例 Secret 结构见 `deploy/connect/secrets.example.yml`。该文件只有占位符，不可直接用于生产。
+示例 Secret 结构见 `deploy/connect/secrets.example.yml`。该文件只有占位符，不可直接用于生产。当前集群已经安装 External Secrets + OpenBao，推荐先在 OpenBao 写入 `ecommerce/cdc/postgres` 和 `ecommerce/cdc/elasticsearch`，再应用 `deploy/secrets/externalsecrets.yml`。它会分别在 `kafka`、`ecommerce`、`search` namespace 物化所需 Secret，避免误以为 Secret 可以跨 namespace 使用。
 
 KafkaConnect 使用文件 ConfigProvider 读取以下 Secret：
 
@@ -99,8 +99,10 @@ KAFKA_EXTERNAL_IP='<实际 Kafka IP>' \
 # 1. 管理员创建 publication，并为 debezium_user 授权
 psql "$ADMIN_PG_DSN" -v ON_ERROR_STOP=1 -f deploy/postgres/bootstrap.sql
 
-# 2. 创建受管 Secret；不要 apply 示例占位符
-kubectl -n kafka get secret ecommerce-cdc-postgres ecommerce-cdc-elasticsearch
+# 2. 从 OpenBao 物化受管 Secret；不要 apply 示例占位符
+kubectl apply -f deploy/secrets/externalsecrets.yml
+kubectl -n kafka wait externalsecret/ecommerce-cdc-postgres --for=condition=Ready --timeout=2m
+kubectl -n kafka wait externalsecret/ecommerce-cdc-elasticsearch --for=condition=Ready --timeout=2m
 
 # 3. 安装 Connect，再等待 build 和 Pod Ready
 kubectl apply -f deploy/connect/kafka-connect.yml
