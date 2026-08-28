@@ -41,7 +41,7 @@ spec:
   build:
     output:
       type: docker
-      image: ccr.ccs.tencentyun.com/sumery/cdc-connect:4.3.0-dbz3.6.1-es15.1.0
+      image: ccr.ccs.tencentyun.com/sumery/cdc-connect:4.3.0-dbz3.6.1-es15.1.3
       pushSecret: tcr-registry-secret
     plugins:
       - name: debezium-postgres
@@ -52,5 +52,5 @@ spec:
       - name: confluent-elasticsearch
         artifacts:
           - type: zip
-            url: https://hub-downloads.confluent.io/api/plugins/confluentinc/kafka-connect-elasticsearch/versions/15.1.0/confluentinc-kafka-connect-elasticsearch-15.1.0.zip
-            sha512sum: 35666a61b76c68908987af8c4498bc14c3570a8dd0ca1542f4bd0997d24bdf27c2180dbfa7f00b299f3a166ed1600a5a36b16c3a4343f8f759778f9e596f5c98
+            url: https://hub-downloads.confluent.io/api/plugins/confluentinc/kafka-connect-elasticsearch/versions/15.1.3/confluentinc-kafka-connect-elasticsearch-15.1.3.zip
+            sha512sum: 4ee44f0e5194437275e5bc0a36d0959807e6669ce6bcc020817d8bdf30ee98782e9b716098425ca8239031f8bb8d2e3332a235721af34fdd63d494d349fa72e1

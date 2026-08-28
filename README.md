@@ -6,7 +6,7 @@
 PostgreSQL WAL
   -> Debezium PostgreSQL Connector 3.6.1.Final
   -> Kafka 4.3.x
-  -> Elasticsearch Sink Connector 15.1.0
+  -> Elasticsearch Sink Connector 15.1.3
   -> Elasticsearch 8.x
 
 PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
@@ -30,6 +30,7 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 - `deploy/postgres/bootstrap.sql`：publication 和最小读取权限示例。
 - `deploy/elasticsearch/`：index template 与目标索引初始化 Job。
 - `deploy/reindex/job.yml`：独立全量重建 Job。
+- `deploy/docker-node3/`：SSH `node3` 的 Docker Compose 部署与端到端测试。
 - `tests/manifest_contract_test.go`：锁定主键、覆盖、删除、顺序和显式索引映射配置。
 - `tests/acceptance/verify.sh`：insert/update/bigint/delete 端到端迁移验收。
 
@@ -39,7 +40,8 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 |---|---:|---|
 | Kafka Connect runtime | 4.3.0 | 必须与实际 Kafka/Strimzi 支持矩阵核对 |
 | Debezium PostgreSQL | 3.6.1.Final | 3.6 最新稳定维护版 |
-| Elasticsearch Sink | 15.1.0 | 支持 Kafka/Connect 3.9+ 与 Elasticsearch 7/8 |
+| Elasticsearch Sink | 15.1.3 | 支持 Kafka/Connect 3.9+ 与 Elasticsearch 7/8 |
+| Elasticsearch | 8.19.20 | node3 Docker 使用最新兼容 8.x 补丁版 |
 | Go | 1.26.1 | 只构建 reindex Job |
 
 不要使用 `latest` 或 Alpha 插件。`deploy/connect/kafka-connect.yml` 同时固定下载 URL 和 SHA-512，防止上游制品漂移。
