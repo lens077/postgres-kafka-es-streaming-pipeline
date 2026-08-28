@@ -1,3 +1,4 @@
 plugins/
+reindex-src/
 secrets/
 .env

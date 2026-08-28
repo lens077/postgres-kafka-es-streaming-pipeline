@@ -154,6 +154,136 @@ func TestDockerCDCConnectorContract(t *testing.T) {
 	}
 }
 
+func TestDockerES9IKMappingContract(t *testing.T) {
+	sink := loadJSONConfig(t, "../deploy/docker-node3/connectors/elasticsearch-sink.json")
+	indexMappings := loadJSONConfig(t, "../deploy/docker-node3/index-mappings.json")
+	topicMappings := parseMappings(t, configString(t, sink, "topic.to.external.resource.mapping"))
+	if len(indexMappings) != 6 {
+		t.Fatalf("index mapping count = %d, want 6", len(indexMappings))
+	}
+	expectedAliases := make(map[string]struct{}, len(topicMappings))
+	for topic, alias := range topicMappings {
+		if _, duplicate := expectedAliases[alias]; duplicate {
+			t.Fatalf("multiple topics map to alias %q", alias)
+		}
+		expectedAliases[alias] = struct{}{}
+		if _, ok := indexMappings[alias]; !ok {
+			t.Errorf("topic %s maps to alias %s without an index mapping", topic, alias)
+		}
+	}
+	for alias := range indexMappings {
+		if _, ok := expectedAliases[alias]; !ok {
+			t.Errorf("index mapping %s has no sink topic mapping", alias)
+		}
+	}
+	expectedFields := map[string][]string{
+		"ecommerce_orders_order_main": {
+			"id", "order_no", "group_no", "merchant_id", "merchant_name", "user_id", "order_status", "shipping_status",
+			"address_name", "address_phone", "address_province", "address_city", "address_district", "address_detail",
+			"address_postal_code", "address_full_text", "total_amount", "freight_amount", "discount_amount", "pay_amount",
+			"courier_code", "courier_name", "tracking_no", "shipped_at", "delivered_at", "pay_channel", "pay_no", "paid_at",
+			"pay_deadline", "remark", "merchant_remark", "created_at", "updated_at",
+		},
+		"ecommerce_orders_order_item": {
+			"id", "order_id", "order_no", "merchant_id", "spu_id", "sku_id", "spu_name", "sku_name", "sku_attributes",
+			"sku_thumbnail_url", "price", "cost_price", "quantity", "total_amount", "created_at",
+		},
+		"ecommerce_orders_order_log": {
+			"id", "order_id", "order_no", "merchant_id", "old_status", "new_status", "operator_type", "operator_id", "remark", "created_at",
+		},
+		"ecommerce_products_skus": {
+			"id", "sku_code", "spu_id", "merchant_id", "price", "cost_price", "stock_quantity", "stock_locked", "attributes",
+			"bar_code", "thumbnail_url", "status", "created_at", "updated_at",
+		},
+		"ecommerce_products_spus": {
+			"id", "spu_code", "name", "specs", "spec_template", "description", "category_id", "merchant_id", "brand_id",
+			"status", "main_media_url", "images_gallery", "created_at", "updated_at",
+		},
+		"ecommerce_products_sale_detail": {
+			"id", "order_no", "merchant_id", "spu_id", "sku_id", "category_id", "brand_id", "quantity", "price", "total_amount",
+			"type", "paid_at", "dt", "created_at",
+		},
+	}
+
+	ikFields := 0
+	for _, alias := range topicMappings {
+		mapping := configMap(t, indexMappings, alias)
+		if dynamic := configString(t, mapping, "dynamic"); dynamic != "strict" {
+			t.Errorf("mapping %s dynamic = %q, want strict", alias, dynamic)
+		}
+		properties := configMap(t, mapping, "properties")
+		fields, ok := expectedFields[alias]
+		if !ok {
+			t.Fatalf("no expected field contract for %s", alias)
+		}
+		if len(properties) != len(fields) {
+			t.Errorf("mapping %s has %d fields, want %d", alias, len(properties), len(fields))
+		}
+		for _, field := range fields {
+			if _, ok := properties[field]; !ok {
+				t.Errorf("mapping %s is missing field %s", alias, field)
+			}
+		}
+		id := configMap(t, properties, "id")
+		if fieldType := configString(t, id, "type"); fieldType != "long" {
+			t.Errorf("mapping %s id type = %q, want long", alias, fieldType)
+		}
+		for field, raw := range properties {
+			definition, ok := raw.(map[string]any)
+			if !ok || definition["type"] != "text" {
+				continue
+			}
+			ikFields++
+			if definition["analyzer"] != "ik_max_word" || definition["search_analyzer"] != "ik_smart" {
+				t.Errorf("mapping %s text field %s does not require IK analyzers", alias, field)
+			}
+		}
+	}
+	if ikFields < 10 {
+		t.Fatalf("IK text field count = %d, want at least 10", ikFields)
+	}
+
+	compose := loadYAMLConfig(t, "../deploy/docker-node3/compose.yml")
+	services := configMap(t, compose, "services")
+	elasticsearch := configMap(t, services, "elasticsearch")
+	if image := configString(t, elasticsearch, "image"); image != "ecommerce-elasticsearch:9.4.5-ik-9.4.5" {
+		t.Errorf("Elasticsearch image = %q", image)
+	}
+	elasticsearchBuild := configMap(t, elasticsearch, "build")
+	assertConfig(t, configMap(t, elasticsearchBuild, "args"), map[string]string{
+		"ELASTICSEARCH_VERSION": "9.4.5",
+		"ANALYSIS_IK_VERSION":   "9.4.5",
+		"ANALYSIS_IK_SHA512":    "0ba0b122dd72047fa7f6d33f90267995f0fa5aa17a3a0f8cca40c969822d781dfbb889ae95447ab033390f03277712010c01b12ccad5a3e8ebe4a7fff23dbd04",
+	})
+	connect := configMap(t, services, "connect")
+	if image := configString(t, connect, "image"); image != "ecommerce-connect:debezium-3.6.1-es-sink-bf11247" {
+		t.Errorf("Connect image = %q", image)
+	}
+	connectBuild := configMap(t, connect, "build")
+	assertConfig(t, configMap(t, connectBuild, "args"), map[string]string{
+		"DEBEZIUM_VERSION":                 "3.6.1.Final",
+		"ELASTICSEARCH_SINK_COMMIT":        "bf11247a67aceccc21abc0ab949095a25d9733b6",
+		"ELASTICSEARCH_SINK_SOURCE_SHA512": "e3689ead1f248cdcc0761b5716de14cf2bfd3ec9d64a081c4992f9173f75728cad582e22d11299842ac22af7af94c1ca166c7c25bfb1e979b6af0d78f4a59d12",
+	})
+	volumes := configMap(t, compose, "volumes")
+	dataVolume := configMap(t, volumes, "elasticsearch-data")
+	if name := configString(t, dataVolume, "name"); name != "ecommerce-cdc-elasticsearch-data-v9" {
+		t.Errorf("Elasticsearch data volume = %q", name)
+	}
+	rollback := loadYAMLConfig(t, "../deploy/docker-node3/compose.es8-rollback.yml")
+	rollbackVolume := configMap(t, configMap(t, rollback, "volumes"), "elasticsearch-data")
+	if name := configString(t, rollbackVolume, "name"); name != "ecommerce-cdc-elasticsearch-data" {
+		t.Errorf("rollback Elasticsearch data volume = %q", name)
+	}
+	composeText, err := os.ReadFile("../deploy/docker-node3/compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(composeText), "./secrets:/run/cdc-secrets") {
+		t.Error("Connect or reindex receives the entire runtime secret directory")
+	}
+}
+
 func loadJSONConfig(t *testing.T, path string) map[string]any {
 	t.Helper()
 	contents, err := os.ReadFile(path)
@@ -165,6 +295,32 @@ func loadJSONConfig(t *testing.T, path string) map[string]any {
 		t.Fatalf("parse %s: %v", path, err)
 	}
 	return config
+}
+
+func loadYAMLConfig(t *testing.T, path string) map[string]any {
+	t.Helper()
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal(contents, &config); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return config
+}
+
+func configMap(t *testing.T, config map[string]any, key string) map[string]any {
+	t.Helper()
+	value, ok := config[key]
+	if !ok {
+		t.Fatalf("missing config key %s", key)
+	}
+	mapped, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("config key %s has type %T, want object", key, value)
+	}
+	return mapped
 }
 
 func assertConfig(t *testing.T, config map[string]any, expected map[string]string) {

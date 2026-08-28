@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elastic/go-elasticsearch/v9"
 
@@ -118,6 +120,42 @@ func quoteIdentifier(identifier string) string {
 	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
 }
 
+func normalizePostgresValue(databaseType string, value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+
+	switch strings.ToUpper(databaseType) {
+	case "DATE":
+		date, ok := value.(time.Time)
+		if !ok {
+			return nil, fmt.Errorf("DATE value has type %T, want time.Time", value)
+		}
+		year, month, day := date.Date()
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Unix() / 86400, nil
+	case "NUMERIC", "DECIMAL":
+		var text string
+		switch numeric := value.(type) {
+		case []byte:
+			text = string(numeric)
+		case string:
+			text = numeric
+		default:
+			return nil, fmt.Errorf("%s value has type %T, want text", databaseType, value)
+		}
+		parsed, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s value %q: %w", databaseType, text, err)
+		}
+		return parsed, nil
+	}
+
+	if bytes, ok := value.([]byte); ok {
+		return string(bytes), nil
+	}
+	return value, nil
+}
+
 func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 	parts := strings.Split(topic, ".")
 	if len(parts) != 2 {
@@ -146,6 +184,10 @@ func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get columns: %w", err)
 	}
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		return fmt.Errorf("failed to get column types: %w", err)
+	}
 
 	count := 0
 	for rows.Next() {
@@ -159,17 +201,13 @@ func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 			return fmt.Errorf("scan row from %s.%s: %w", schema, table, err)
 		}
 
-		doc := make(map[string]interface{})
+		doc := make(map[string]interface{}, len(columns))
 		for i, col := range columns {
-			val := values[i]
-			switch v := val.(type) {
-			case []byte:
-				// 如果是数字或JSON字符串，转为 string 避免 Base64
-				// 建议增加逻辑判断，或者直接 string(v)
-				doc[col] = string(v)
-			default:
-				doc[col] = v
+			value, err := normalizePostgresValue(columnTypes[i].DatabaseTypeName(), values[i])
+			if err != nil {
+				return fmt.Errorf("normalize %s.%s column %s: %w", schema, table, col, err)
 			}
+			doc[col] = value
 		}
 
 		if err := r.indexer.IndexDocument(ctx, indexName, doc); err != nil {

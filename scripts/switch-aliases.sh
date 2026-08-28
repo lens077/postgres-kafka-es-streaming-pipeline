@@ -19,9 +19,40 @@ indices=(
 )
 
 curl_args=(-fsS)
+netrc_file=
+cleanup() {
+  [[ -z "$netrc_file" ]] || rm -f "$netrc_file"
+}
+trap cleanup EXIT
 if [[ -n "${ES_USERNAME:-}" ]]; then
-  : "${ES_PASSWORD:?set ES_PASSWORD}"
-  curl_args+=(-u "${ES_USERNAME}:${ES_PASSWORD}")
+  if [[ -n "${ES_PASSWORD_FILE:-}" ]]; then
+    [[ -s "$ES_PASSWORD_FILE" ]] || { echo "ES_PASSWORD_FILE is unreadable" >&2; exit 1; }
+    password=$(<"$ES_PASSWORD_FILE")
+  else
+    : "${ES_PASSWORD:?set ES_PASSWORD or ES_PASSWORD_FILE}"
+    password=$ES_PASSWORD
+  fi
+  machine=$(python3 - "$ES_URL" <<'PY'
+import sys
+from urllib.parse import urlsplit
+host = urlsplit(sys.argv[1]).hostname
+if not host:
+    raise SystemExit('ES_URL must include a hostname')
+print(host)
+PY
+)
+  netrc_file=$(mktemp)
+  chmod 0600 "$netrc_file"
+  python3 - "$machine" "$ES_USERNAME" "$password" <<'PY' >"$netrc_file"
+import sys
+
+def quote(value):
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+print(f'machine {quote(sys.argv[1])} login {quote(sys.argv[2])} password {quote(sys.argv[3])}')
+PY
+  unset password
+  curl_args+=(--netrc-file "$netrc_file")
 fi
 
 for alias in "${indices[@]}"; do

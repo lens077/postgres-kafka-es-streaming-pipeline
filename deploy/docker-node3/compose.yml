@@ -2,7 +2,14 @@ name: ecommerce-cdc
 
 services:
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.20
+    image: ecommerce-elasticsearch:9.4.5-ik-9.4.5
+    build:
+      context: .
+      dockerfile: Dockerfile.elasticsearch
+      args:
+        ELASTICSEARCH_VERSION: 9.4.5
+        ANALYSIS_IK_VERSION: 9.4.5
+        ANALYSIS_IK_SHA512: 0ba0b122dd72047fa7f6d33f90267995f0fa5aa17a3a0f8cca40c969822d781dfbb889ae95447ab033390f03277712010c01b12ccad5a3e8ebe4a7fff23dbd04
     container_name: cdc-elasticsearch
     restart: unless-stopped
     environment:
@@ -32,7 +39,7 @@ services:
     mem_limit: 2g
     cpus: 1.5
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -u elastic:$$(cat /run/secrets/elastic_password) http://localhost:9200/_cluster/health >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS -u elastic:$$(cat /run/secrets/elastic_password) http://localhost:9200/_cluster/health >/dev/null && curl -fsS -u elastic:$$(cat /run/secrets/elastic_password) http://localhost:9200/_nodes/plugins | grep -q '\"name\"[[:space:]]*:[[:space:]]*\"analysis-ik\"'"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -46,7 +53,14 @@ services:
         max-file: "3"
 
   connect:
-    image: quay.io/debezium/connect:3.6.1.Final
+    image: ecommerce-connect:debezium-3.6.1-es-sink-bf11247
+    build:
+      context: .
+      dockerfile: Dockerfile.connect
+      args:
+        DEBEZIUM_VERSION: 3.6.1.Final
+        ELASTICSEARCH_SINK_COMMIT: bf11247a67aceccc21abc0ab949095a25d9733b6
+        ELASTICSEARCH_SINK_SOURCE_SHA512: e3689ead1f248cdcc0761b5716de14cf2bfd3ec9d64a081c4992f9173f75728cad582e22d11299842ac22af7af94c1ca166c7c25bfb1e979b6af0d78f4a59d12
     container_name: cdc-connect
     restart: unless-stopped
     entrypoint: ["/bin/bash", "/opt/cdc/connect-entrypoint.sh"]
@@ -62,8 +76,11 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./connect-entrypoint.sh:/opt/cdc/connect-entrypoint.sh:ro
-      - ./plugins/kafka-connect-elasticsearch:/kafka/connect/kafka-connect-elasticsearch:ro
-      - ./secrets:/run/cdc-secrets:ro
+      - ./secrets/kafka_username:/run/cdc-secrets/kafka_username:ro
+      - ./secrets/kafka_password:/run/cdc-secrets/kafka_password:ro
+      - ./secrets/kafka-ca.crt:/run/cdc-secrets/kafka-ca.crt:ro
+      - ./secrets/postgres.properties:/run/cdc-secrets/postgres.properties:ro
+      - ./secrets/elasticsearch.properties:/run/cdc-secrets/elasticsearch.properties:ro
     mem_limit: 1280m
     cpus: 1.0
     healthcheck:
@@ -80,13 +97,44 @@ services:
         max-size: 20m
         max-file: "3"
 
+  reindex:
+    profiles: ["tools"]
+    image: ecommerce-reindex:es9
+    build:
+      context: ./reindex-src
+      dockerfile: Dockerfile
+      args:
+        SERVICE: reindex
+    entrypoint: ["/bin/sh", "/opt/cdc/reindex-entrypoint.sh"]
+    group_add:
+      - "0"
+    environment:
+      REINDEX_TOPICS: orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail
+      KAFKA_TOPIC_PREFIX: ecommerce_cdc.
+      ES_INDEX_PREFIX: ecommerce_
+      ES_ADDRESSES: http://elasticsearch:9200
+      DB_HOST: host.docker.internal
+      DB_PORT: "5432"
+      DB_NAME: ecommerce
+      DB_SSL_MODE: require
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./reindex-entrypoint.sh:/opt/cdc/reindex-entrypoint.sh:ro
+      - ./secrets/postgres.properties:/run/cdc-secrets/postgres.properties:ro
+      - ./secrets/elasticsearch-reindex.properties:/run/cdc-secrets/elasticsearch-reindex.properties:ro
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - cdc
+
 secrets:
   elastic_password:
     file: ./secrets/elastic_password
 
 volumes:
   elasticsearch-data:
-    name: ecommerce-cdc-elasticsearch-data
+    name: ecommerce-cdc-elasticsearch-data-v9
 
 networks:
   cdc:

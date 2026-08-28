@@ -1,0 +1,42 @@
+ARG MAVEN_IMAGE=maven:3.9.11-eclipse-temurin-17
+ARG DEBEZIUM_VERSION=3.6.1.Final
+FROM ${MAVEN_IMAGE} AS sink-builder
+
+ARG ELASTICSEARCH_SINK_COMMIT=bf11247a67aceccc21abc0ab949095a25d9733b6
+ARG ELASTICSEARCH_SINK_SOURCE_SHA512=e3689ead1f248cdcc0761b5716de14cf2bfd3ec9d64a081c4992f9173f75728cad582e22d11299842ac22af7af94c1ca166c7c25bfb1e979b6af0d78f4a59d12
+ENV MAVEN_OPTS="-Xms128m -Xmx768m -XX:+UseSerialGC"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN curl -fsSL --retry 5 --retry-all-errors \
+      "https://github.com/confluentinc/kafka-connect-elasticsearch/archive/${ELASTICSEARCH_SINK_COMMIT}.tar.gz" \
+      -o /tmp/kafka-connect-elasticsearch.tar.gz \
+    && printf '%s  %s\n' "${ELASTICSEARCH_SINK_SOURCE_SHA512}" /tmp/kafka-connect-elasticsearch.tar.gz | sha512sum -c - \
+    && tar -xzf /tmp/kafka-connect-elasticsearch.tar.gz --strip-components=1 \
+    && rm -f /tmp/kafka-connect-elasticsearch.tar.gz
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -Dmaven.test.skip=true \
+      org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources \
+      org.apache.maven.plugins:maven-compiler-plugin:3.14.1:compile \
+      org.apache.maven.plugins:maven-jar-plugin:3.4.2:jar \
+      org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies \
+      -DincludeScope=runtime \
+      -DoutputDirectory=target/plugin \
+    && cp target/kafka-connect-elasticsearch-15.2.0-SNAPSHOT.jar target/plugin/ \
+    && test -f target/plugin/kafka-connect-elasticsearch-15.2.0-SNAPSHOT.jar \
+    && ! find target/plugin -name 'elasticsearch-rest-high-level-client-*.jar' -print -quit | grep -q .
+
+FROM quay.io/debezium/connect:${DEBEZIUM_VERSION}
+
+LABEL org.opencontainers.image.source="https://github.com/confluentinc/kafka-connect-elasticsearch" \
+      org.opencontainers.image.revision="bf11247a67aceccc21abc0ab949095a25d9733b6" \
+      org.opencontainers.image.version="15.2.0-SNAPSHOT"
+
+USER root
+RUN rm -rf /kafka/connect/kafka-connect-elasticsearch
+COPY --from=sink-builder --chown=kafka:kafka \
+  /src/target/plugin/ \
+  /kafka/connect/kafka-connect-elasticsearch/
+USER kafka

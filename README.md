@@ -6,10 +6,12 @@
 PostgreSQL WAL
   -> Debezium PostgreSQL Connector 3.6.1.Final
   -> Kafka 4.3.x
-  -> Elasticsearch Sink Connector 15.1.3
-  -> Elasticsearch 8.x
+  -> Elasticsearch Sink Connector
+     - Strimzi 清单：15.1.3 + Elasticsearch 8.x
+     - node3 Docker：PR #940 @ bf11247（15.2.0-SNAPSHOT）+ Elasticsearch 9.4.5
+  -> Elasticsearch alias
 
-PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
+PostgreSQL -> 独立 Go reindex Job -> 版本化索引 -> alias 原子切换
 ```
 
 ## 语义保证
@@ -20,7 +22,7 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 - Sink 使用 Kafka offset 作为 Elasticsearch external version，过期或乱序事件不会覆盖新状态。
 - `max.in.flight.requests=1` 保守限制批量请求并发；吞吐验证后再调整。
 - malformed document 默认使任务失败并保留 offset，不静默丢弃。DLQ 只用于诊断，不把坏数据当成功。
-- 索引由 bootstrap Job 预创建；生产 mapping 应按业务字段扩展 `deploy/elasticsearch/index-template.yml`。
+- Strimzi 索引由 bootstrap Job 预创建；node3 的六个业务索引使用 `dynamic=strict` 显式 mapping。中文文本固定使用 `ik_max_word` 建索引，并使用 `ik_smart` 查询。
 
 ## 目录
 
@@ -30,7 +32,7 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 - `deploy/postgres/bootstrap.sql`：publication 和最小读取权限示例。
 - `deploy/elasticsearch/`：index template 与目标索引初始化 Job。
 - `deploy/reindex/job.yml`：独立全量重建 Job。
-- `deploy/docker-node3/`：SSH `node3` 的 Docker Compose 部署与端到端测试。
+- `deploy/docker-node3/`：SSH `node3` 的 Docker Compose 部署、全量重建、回档、端到端测试和 `VALIDATION.md` 实测记录。
 - `tests/manifest_contract_test.go`：锁定主键、覆盖、删除、顺序和显式索引映射配置。
 - `tests/acceptance/verify.sh`：insert/update/bigint/delete 端到端迁移验收。
 
@@ -40,13 +42,67 @@ PostgreSQL -> Go reindex Job -> Elasticsearch（首次恢复或人工重建）
 |---|---:|---|
 | Kafka Connect runtime | 4.3.0 | 必须与实际 Kafka/Strimzi 支持矩阵核对 |
 | Debezium PostgreSQL | 3.6.1.Final | 3.6 最新稳定维护版 |
-| Elasticsearch Sink | 15.1.3 | 支持 Kafka/Connect 3.9+ 与 Elasticsearch 7/8 |
-| Elasticsearch | 8.19.20 | node3 Docker 使用最新兼容 8.x 补丁版 |
+| Elasticsearch Sink（Strimzi） | 15.1.3 | 稳定版；只用于 Elasticsearch 7/8 |
+| Elasticsearch Sink（node3） | 15.2.0-SNAPSHOT | 未发布；固定 PR #940 提交 `bf11247a67aceccc21abc0ab949095a25d9733b6` |
+| Elasticsearch（Strimzi） | 8.19.20 | 与稳定版 Sink 兼容 |
+| Elasticsearch（node3） | 9.4.5 | 强依赖 `analysis-ik` 9.4.5 |
 | Go | 1.26.1 | 只构建 reindex Job |
 
-不要使用 `latest` 或 Alpha 插件。`deploy/connect/kafka-connect.yml` 同时固定下载 URL 和 SHA-512，防止上游制品漂移。
+不要使用 `latest`。`deploy/connect/kafka-connect.yml` 为 Strimzi 固定稳定版下载 URL 和 SHA-512。node3 因稳定版 Sink 15.1.3 的真实 bulk 写入与 Elasticsearch 9 不兼容，明确固定未发布的 PR #940 源码提交及 SHA-512。PR 当前 POM 版本是 `15.2.0-SNAPSHOT`，不是已发布的 16.0，也不能表述为稳定版。
 
-## 部署前置
+## node3 Docker 部署
+
+`deploy/docker-node3/` 只操作 SSH alias `node3`。该路径不会验证名为 `node103` 的 Kubernetes 节点，也不代表 101-103 集群已经部署 CDC。
+
+固定制品如下：
+
+| 制品 | 固定值 |
+|---|---|
+| `analysis-ik` | `9.4.5`，SHA-512 `0ba0b122dd72047fa7f6d33f90267995f0fa5aa17a3a0f8cca40c969822d781dfbb889ae95447ab033390f03277712010c01b12ccad5a3e8ebe4a7fff23dbd04` |
+| Sink 源码 | PR #940 提交 `bf11247a67aceccc21abc0ab949095a25d9733b6`，SHA-512 `e3689ead1f248cdcc0761b5716de14cf2bfd3ec9d64a081c4992f9173f75728cad582e22d11299842ac22af7af94c1ca166c7c25bfb1e979b6af0d78f4a59d12` |
+| ES9 数据卷 | `ecommerce-cdc-elasticsearch-data-v9` |
+| 保留的 ES8 数据卷 | `ecommerce-cdc-elasticsearch-data` |
+
+警告：不要运行 `docker compose down -v`，也不要删除以上两个数据卷。IK 插件申请 `outbound_network` entitlement，用于上游支持的远程词典功能；当前构建保留上游权限声明。
+
+从仓库执行部署：
+
+```bash
+./deploy/docker-node3/deploy.sh
+```
+
+如果脚本检测到正在运行的 Elasticsearch 8，它按以下顺序迁移：
+
+1. 构建 ES9 + IK、PR #940 Sink 和独立 reindex 镜像。构建失败时不切换运行容器。
+2. 暂停 Sink，再使用独立 ES9 数据卷启动 Elasticsearch 9.4.5。
+3. 验证每个 ES 节点都加载 `analysis-ik`，创建严格 mapping、模板和最小权限用户。
+4. 保持 Debezium Source 运行，将六张表全量写入唯一版本化索引。
+5. 核对 PostgreSQL 与 Elasticsearch 计数，原子切换六个 alias。
+6. 恢复 Sink，并等待积压事件处理完成。
+
+迁移过程中任一步失败时，`install.sh` 使用保留的 ES8 数据卷和稳定版 Sink 自动回档。手工全量重建使用同一受控流程：
+
+```bash
+ssh node3 'cd /home/docker/ecommerce-cdc && ./reindex.sh'
+```
+
+运行端到端验收：
+
+```bash
+ssh node3 'cd /home/docker/ecommerce-cdc && ./test.sh'
+```
+
+验收会产生并清理保留 ID 的测试行，覆盖 ES9 版本、IK 分词、严格 mapping、六表计数、bigint、INSERT、UPDATE、DELETE、快速顺序、Connect 重启、replication slot 和 Kafka offset 恢复。Connector 的 `RUNNING` 状态不能替代真实写入；稳定版 15.1.3 在 ES9 上曾保持 `RUNNING`，实际 bulk 请求却因 `compatible-with=7` 被拒绝。完整实测证据与剩余风险见 `deploy/docker-node3/VALIDATION.md`。
+
+需要显式回到 ES8 时执行：
+
+```bash
+ssh node3 'cd /home/docker/ecommerce-cdc && ./rollback-es8.sh'
+```
+
+回档脚本不会删除 ES9 数据卷。脚本恢复 Elasticsearch 8.19.20 和 Sink 15.1.3，并检查六表计数；如果内容可能在 ES9 运行期间发生长期变更，还必须完成一次全量内容对账，不能只依赖计数相同。
+
+## Kubernetes 部署前置
 
 1. Kafka 已运行，且 Kafka Connect 能访问 bootstrap service。
 2. Strimzi Operator 支持 `kafka.strimzi.io/v1`、Kafka 4.3.0 和 build 插件。
@@ -142,7 +198,7 @@ ES_INDEX_SUFFIX='_v20260828' \
 ./scripts/switch-aliases.sh
 ```
 
-实时 Sink 写入固定 alias，禁止直接写版本化索引名。该流程会自然排除旧索引中的孤儿文档；旧版本索引在观察期结束后再人工删除。全量扫描期间仍可能产生新 CDC 事件，因此正式切换前必须暂停 Sink、记录 lag、完成 reindex、恢复 Sink 并等待 lag 归零后再切 alias。
+实时 Sink 写入固定 alias，禁止直接写版本化索引名。该流程会自然排除旧索引中的孤儿文档；旧版本索引在观察期结束后再人工删除。全量扫描期间仍可能产生新 CDC 事件，因此必须按「暂停 Sink -> 完成 reindex -> 校验目标索引 -> 原子切换 alias -> 恢复 Sink -> 等待 lag 归零」执行。不要在 alias 切换前恢复 Sink，否则扫描期间的 CDC 事件可能只写入旧索引。
 
 ## 验收
 
@@ -181,14 +237,19 @@ export ES_PASSWORD='...'
 
 ## 回档
 
-迁移前快照提交为：
+两级回档提交如下：
 
 ```text
+87a8ad4 chore(deploy): snapshot before Elasticsearch 9 IK upgrade
 0f42db0 chore: snapshot before Elasticsearch sink migration
 ```
 
-需要恢复旧 Go Consumer 时，从该提交创建分支，不要在当前分支执行 destructive reset：
+- 需要恢复 ES8 + Sink 15.1.3 的代码时，从 `87a8ad4` 创建分支。运行时优先使用 `deploy/docker-node3/rollback-es8.sh`，以保留当前工作树和 ES9 数据卷。
+- 需要恢复旧 Go Consumer 时，从 `0f42db0` 创建分支。
+
+不要在当前分支执行 destructive reset：
 
 ```bash
+git switch -c rollback/es8 87a8ad4
 git switch -c rollback/go-consumer 0f42db0
 ```

@@ -63,7 +63,42 @@ wait_connectors() {
   echo "connectors did not return to RUNNING" >&2
   return 1
 }
+wait_sink_lag_zero() {
+  local lag
+  for _ in $(seq 1 90); do
+    lag=$(/opt/kafka/bin/kafka-consumer-groups.sh \
+      --bootstrap-server 10.10.21.172:9092 \
+      --command-config /etc/kafka/admin.properties \
+      --group connect-ecommerce-elasticsearch-sink --describe 2>/dev/null || true)
+    if awk '
+      NR > 1 && $2 ~ /^ecommerce_cdc\./ { seen++; if ($6 != "0") bad=1 }
+      END { exit !(seen >= 6 && !bad) }
+    ' <<<"$lag"; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "sink Kafka lag did not converge to zero" >&2
+  return 1
+}
 wait_connectors
+
+es_curl "$es_url" | python3 -c 'import json,sys; assert json.load(sys.stdin)["version"]["number"] == "9.4.5"'
+es_curl "$es_url/_nodes/plugins" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+assert data["nodes"]
+assert all("analysis-ik" in {p["name"] for p in node["plugins"]} for node in data["nodes"].values())
+'
+es_curl -H 'Content-Type: application/json' -X POST "$es_url/_analyze" \
+  --data-binary '{"analyzer":"ik_smart","text":"\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd\u56fd\u6b4c"}' \
+  | python3 -c 'import json,sys; assert [t["token"] for t in json.load(sys.stdin)["tokens"]] == ["\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd", "\u56fd\u6b4c"]'
+es_curl "$es_url/ecommerce_products_spus/_mapping" | python3 -c '
+import json,sys
+mapping=next(iter(json.load(sys.stdin).values()))["mappings"]["properties"]["name"]
+assert mapping["analyzer"] == "ik_max_word"
+assert mapping["search_analyzer"] == "ik_smart"
+'
 
 for _ in $(seq 1 120); do
   matches=true
@@ -111,7 +146,7 @@ wait_document() {
   local expected=$1
   for _ in $(seq 1 60); do
     if es_curl "$es_url/$alias/_doc/$id" 2>/dev/null | \
-      python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["_source"]["order_no"]==sys.argv[1]; assert str(d["_source"]["id"])=="9223372036854775000"' "$expected" 2>/dev/null; then
+      python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["_source"]["order_no"]==sys.argv[1]; assert str(d["_source"]["id"])=="9223372036854775000"; assert isinstance(d["_source"]["dt"], int)' "$expected" 2>/dev/null; then
       return 0
     fi
     sleep 1
@@ -163,6 +198,7 @@ wait_document CDC-RESTART-RECOVERY
 wait_missing
 
 wait_connectors
+wait_sink_lag_zero
 trap - EXIT
 rm -f "$es_netrc"
 unset PGPASSWORD

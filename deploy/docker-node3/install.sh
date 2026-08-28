@@ -13,11 +13,8 @@ cd "$base_dir"
 kafka_bootstrap=10.10.21.172:9092
 kafka_bin=/opt/kafka/bin
 kafka_admin_config=/etc/kafka/admin.properties
-plugin_version=15.1.3
-plugin_url="https://hub-downloads.confluent.io/api/plugins/confluentinc/kafka-connect-elasticsearch/versions/${plugin_version}/confluentinc-kafka-connect-elasticsearch-${plugin_version}.zip"
-plugin_sha512=4ee44f0e5194437275e5bc0a36d0959807e6669ce6bcc020817d8bdf30ee98782e9b716098425ca8239031f8bb8d2e3332a235721af34fdd63d494d349fa72e1
 
-for command in docker curl openssl python3 runuser sha512sum; do
+for command in docker curl openssl python3 runuser; do
   command -v "$command" >/dev/null || { echo "missing command: $command" >&2; exit 1; }
 done
 docker compose version >/dev/null
@@ -63,6 +60,7 @@ write_random_secret() {
 
 write_random_secret secrets/elastic_password
 write_random_secret secrets/elasticsearch_sink_password
+write_random_secret secrets/elasticsearch_reindex_password
 write_random_secret secrets/kafka_password
 printf '%s\n' cdc-connect >secrets/kafka_username
 install -m 0440 -o root -g root /etc/pki/ca.crt secrets/kafka-ca.crt
@@ -84,32 +82,15 @@ mv secrets/postgres.properties.tmp secrets/postgres.properties
   printf 'username=cdc_sink\npassword='
   cat secrets/elasticsearch_sink_password
 } >secrets/elasticsearch.properties
+{
+  printf 'username=cdc_reindex\npassword='
+  cat secrets/elasticsearch_reindex_password
+} >secrets/elasticsearch-reindex.properties
 chmod 0440 secrets/*
 chown root:root secrets/*
 # The ES image runs as UID 1000 and accepts only 0400 or 0600 password files.
 chown 1000:0 secrets/elastic_password
 chmod 0400 secrets/elastic_password
-
-plugin_dir=plugins/kafka-connect-elasticsearch
-if [[ ! -f "$plugin_dir/manifest.json" ]] || ! grep -q '"version"[[:space:]]*:[[:space:]]*"15.1.3"' "$plugin_dir/manifest.json"; then
-  archive=$(mktemp)
-  extract_dir=$(mktemp -d)
-  trap 'rm -f "$archive"; rm -rf "$extract_dir"' EXIT
-  curl --fail --location --retry 5 --retry-delay 2 --output "$archive" "$plugin_url"
-  printf '%s  %s\n' "$plugin_sha512" "$archive" | sha512sum --check --status || {
-    echo "Elasticsearch Sink archive checksum mismatch" >&2
-    exit 1
-  }
-  python3 -m zipfile -e "$archive" "$extract_dir"
-  extracted=$(find "$extract_dir" -mindepth 1 -maxdepth 1 -type d -name 'confluentinc-kafka-connect-elasticsearch-*' -print -quit)
-  [[ -n "$extracted" ]] || { echo "Elasticsearch Sink archive layout is unexpected" >&2; exit 1; }
-  rm -rf "$plugin_dir"
-  mv "$extracted" "$plugin_dir"
-  chmod -R a=rX "$plugin_dir"
-  trap - EXIT
-  rm -f "$archive"
-  rm -rf "$extract_dir"
-fi
 
 kafka_cmd() {
   runuser -u kafka -- env KAFKA_HEAP_OPTS='-Xms128m -Xmx256m' "$@"
@@ -251,9 +232,78 @@ if [[ -n "$slot_plugin" && "$slot_plugin" != pgoutput ]]; then
   exit 1
 fi
 
-chmod 0555 connect-entrypoint.sh configure.sh test.sh
+chmod 0555 connect-entrypoint.sh configure.sh test.sh reindex.sh reindex-entrypoint.sh rollback-es8.sh scripts/switch-aliases.sh
 docker compose config --quiet
-docker compose pull elasticsearch connect
+docker compose build --pull elasticsearch connect
+docker compose --profile tools build reindex
+
+current_es_version=
+current_es_container=false
+if docker container inspect cdc-elasticsearch >/dev/null 2>&1; then
+  current_es_container=true
+  es_netrc=$(mktemp)
+  printf 'machine 127.0.0.1 login elastic password %s\n' "$(<secrets/elastic_password)" >"$es_netrc"
+  current_es_version=$(curl -fsS --netrc-file "$es_netrc" http://127.0.0.1:9200 2>/dev/null \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"]["number"])' 2>/dev/null || true)
+  rm -f "$es_netrc"
+fi
+if [[ "$current_es_container" == true && -z "$current_es_version" ]]; then
+  echo "managed Elasticsearch exists but its version cannot be verified" >&2
+  exit 1
+fi
+
+migrate_from_es8=false
+if [[ "$current_es_version" == 8.* ]]; then
+  migrate_from_es8=true
+  curl -fsS -X PUT http://127.0.0.1:8083/connectors/ecommerce-elasticsearch-sink/pause >/dev/null
+  for _ in $(seq 1 90); do
+    state=$(curl -fsS http://127.0.0.1:8083/connectors/ecommerce-elasticsearch-sink/status 2>/dev/null \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["connector"]["state"])' 2>/dev/null || true)
+    [[ "$state" == PAUSED ]] && break
+    sleep 2
+  done
+  [[ "$state" == PAUSED ]] || { echo "sink connector did not pause before ES9 migration" >&2; exit 1; }
+elif [[ -n "$current_es_version" && "$current_es_version" != 9.4.5 ]]; then
+  echo "refusing unsupported Elasticsearch migration from $current_es_version" >&2
+  exit 1
+fi
+
+migration_complete=false
+rollback_migration_on_failure() {
+  local rc=$?
+  trap - EXIT
+  if [[ "$migrate_from_es8" == true && "$migration_complete" != true ]]; then
+    echo "ES9 migration failed; restoring preserved ES8 runtime" >&2
+    ./rollback-es8.sh || echo "automatic ES8 rollback failed; run ./rollback-es8.sh manually" >&2
+  fi
+  exit "$rc"
+}
+trap rollback_migration_on_failure EXIT
+
 docker compose up -d --remove-orphans
 
-./configure.sh
+if [[ "$migrate_from_es8" == true ]]; then
+  CONFIGURE_CONNECTORS=false ELASTICSEARCH_VERSION=9.4.5 ./configure.sh
+  source_ready=false
+  for _ in $(seq 1 90); do
+    source_state=$(curl -fsS http://127.0.0.1:8083/connectors/ecommerce-postgres-source/status 2>/dev/null || true)
+    if python3 - "$source_state" >/dev/null 2>&1 <<'PY'
+import json
+import sys
+status = json.loads(sys.argv[1])
+assert status['connector']['state'] == 'RUNNING'
+assert status['tasks'] and all(task['state'] == 'RUNNING' for task in status['tasks'])
+PY
+    then
+      source_ready=true
+      break
+    fi
+    sleep 2
+  done
+  [[ "$source_ready" == true ]] || { echo "source connector did not recover before reindex" >&2; exit 1; }
+  RESUME_SINK_ON_FAILURE=false ./reindex.sh
+else
+  ELASTICSEARCH_VERSION=9.4.5 ./configure.sh
+fi
+migration_complete=true
+trap - EXIT
