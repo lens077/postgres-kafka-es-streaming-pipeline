@@ -8,9 +8,7 @@ import (
 )
 
 type Config struct {
-	KafkaBrokers []string
-	KafkaGroupID string
-	// KafkaTopicPrefix 用于过滤和处理 Topic 名，例如 "ecommerce_cdc."
+	// KafkaTopicPrefix 仅用于将表名映射到与实时 Sink 相同的索引名。
 	KafkaTopicPrefix string
 
 	ESAddresses []string
@@ -19,13 +17,8 @@ type Config struct {
 	// ESIndexPrefix 转换后的 ES 索引前缀，例如 "ecommerce_"
 	ESIndexPrefix string
 
-	// 全量重新索引配置
-	ReindexMode   bool
+	// ReindexTopics 是独立 Job 要扫描的 schema.table 列表。
 	ReindexTopics string
-	// ReindexThenLive: 全量同步完成后是否继续运行实时同步（适用于 K8s Deployment）
-	ReindexThenLive bool
-	// LiveTopics: 实时同步的 Kafka Topic 列表，逗号分隔（不带前缀）
-	LiveTopics string
 
 	// 数据库连接配置
 	DBHost        string
@@ -58,8 +51,6 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
-		KafkaBrokers:     getEnvSlice("KAFKA_BROKERS", []string{"localhost:9092"}),
-		KafkaGroupID:     getEnv("KAFKA_GROUP_ID", "es-sync-consumer"),
 		KafkaTopicPrefix: getEnv("KAFKA_TOPIC_PREFIX", "ecommerce_cdc."),
 
 		ESAddresses:   getEnvSlice("ES_ADDRESSES", []string{"http://localhost:9200"}),
@@ -67,10 +58,7 @@ func Load() (*Config, error) {
 		ESPassword:    getEnv("ES_PASSWORD", ""),
 		ESIndexPrefix: getEnv("ES_INDEX_PREFIX", "ecommerce_"),
 
-		ReindexMode:     getEnvBool("REINDEX_MODE", false),
-		ReindexTopics:   getEnv("REINDEX_TOPICS", "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail"),
-		ReindexThenLive: getEnvBool("REINDEX_THEN_LIVE", false),
-		LiveTopics:      getEnv("LIVE_TOPICS", "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail"),
+		ReindexTopics: getEnv("REINDEX_TOPICS", ""),
 
 		DBHost:        getEnv("DB_HOST", "localhost"),
 		DBPort:        getEnv("DB_PORT", "5432"),
@@ -88,13 +76,6 @@ func Load() (*Config, error) {
 	}, nil
 }
 
-func getEnvBool(key string, fallback bool) bool {
-	if v := os.Getenv(key); v != "" {
-		return v == "true" || v == "1"
-	}
-	return fallback
-}
-
 func getEnv(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -103,16 +84,17 @@ func getEnv(key, fallback string) string {
 }
 
 func getEnvSlice(key string, fallback []string) []string {
-	if v := os.Getenv(key); v != "" {
-		var values []string
-		for _, value := range strings.Split(v, ",") {
-			if value = strings.TrimSpace(value); value != "" {
-				values = append(values, value)
-			}
-		}
-		return values
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
 	}
-	return fallback
+	var values []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			values = append(values, item)
+		}
+	}
+	return values
 }
 
 func getEnvDuration(key string, fallback time.Duration) (time.Duration, error) {

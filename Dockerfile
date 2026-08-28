@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=$CGOENABLED \
     go build -ldflags="-s -w -X main.Version=$VERSION" \
-    -o /app/service ./cmd/server/main.go
+    -o /app/reindex ./cmd/reindex
 
 # 最终镜像部分
 FROM alpine:3.22 AS final
@@ -35,7 +35,7 @@ RUN addgroup -g 1000 appuser && adduser -u 1000 -G appuser -D appuser
 WORKDIR /app
 
 # 复制可执行文件
-COPY --from=compile --chown=appuser:appuser /app/service /app/
+COPY --from=compile --chown=appuser:appuser /app/reindex /app/
 
 # 切换到非root用户
 USER appuser
@@ -44,4 +44,4 @@ USER appuser
 ENV CONFIG_PATH=/app/configs/config.yaml
 
 # 运行微服务的命令
-ENTRYPOINT ["/app/service"]
+ENTRYPOINT ["/app/reindex"]

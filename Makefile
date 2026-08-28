@@ -17,9 +17,9 @@ AMD64=linux/amd64
 k8s-dev:
 	kubectl apply -f deploy/dev
 
-.PHONY: dev
-dev:
-	go run cmd/server/main.go
+.PHONY: reindex
+reindex:
+	go run ./cmd/reindex
 
 .PHONY: docker-deploy
 docker-deploy:

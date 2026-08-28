@@ -3,6 +3,7 @@ package reindex
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -74,6 +75,7 @@ func openDatabase(cfg *conf.Config) (*sql.DB, error) {
 		}
 	}
 
+	connStr += " connect_timeout=5"
 	db, err := sql.Open("postgres", connStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
@@ -81,13 +83,15 @@ func openDatabase(cfg *conf.Config) (*sql.DB, error) {
 	return db, nil
 }
 
-func (r *Reindexer) Close() {
+func (r *Reindexer) Close() error {
+	var errs []error
 	if r.db != nil {
-		r.db.Close()
+		errs = append(errs, r.db.Close())
 	}
 	if r.indexer != nil {
-		r.indexer.Close()
+		errs = append(errs, r.indexer.Close())
 	}
+	return errors.Join(errs...)
 }
 
 func (r *Reindexer) FullReindex(ctx context.Context) error {
@@ -110,6 +114,10 @@ func (r *Reindexer) FullReindex(ctx context.Context) error {
 	return nil
 }
 
+func quoteIdentifier(identifier string) string {
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+}
+
 func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 	parts := strings.Split(topic, ".")
 	if len(parts) != 2 {
@@ -126,7 +134,7 @@ func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 
 	log.Printf("Reindexing table %s.%s to index %s", schema, table, indexName)
 
-	query := fmt.Sprintf("SELECT * FROM %s.%s", schema, table)
+	query := fmt.Sprintf("SELECT * FROM %s.%s", quoteIdentifier(schema), quoteIdentifier(table))
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to query table %s.%s: %w", schema, table, err)
@@ -147,8 +155,7 @@ func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 		}
 
 		if err := rows.Scan(valuePtrs...); err != nil {
-			log.Printf("Error scanning row: %v", err)
-			continue
+			return fmt.Errorf("scan row from %s.%s: %w", schema, table, err)
 		}
 
 		doc := make(map[string]interface{})
@@ -165,8 +172,7 @@ func (r *Reindexer) reindexTable(ctx context.Context, topic string) error {
 		}
 
 		if err := r.indexer.IndexDocument(ctx, indexName, doc); err != nil {
-			log.Printf("Error indexing document: %v", err)
-			continue
+			return fmt.Errorf("queue document for %s.%s: %w", schema, table, err)
 		}
 
 		count++

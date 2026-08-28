@@ -1,0 +1,65 @@
+# Apply only in a dedicated acceptance environment. The PostgreSQL administrator
+# must add cdc_acceptance.rows to a test publication after the table exists.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: cdc-acceptance-postgres-source
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: cdc-connect
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  tasksMax: 1
+  config:
+    database.hostname: pg-main-rw.postgresql.svc
+    database.port: 5432
+    database.user: ${file:/opt/kafka/external-configuration/pg-credentials/credentials.properties:username}
+    database.password: ${file:/opt/kafka/external-configuration/pg-credentials/credentials.properties:password}
+    database.dbname: ecommerce
+    topic.prefix: ecommerce_cdc
+    plugin.name: pgoutput
+    publication.name: ecommerce_cdc_acceptance
+    publication.autocreate.mode: disabled
+    slot.name: ecommerce_cdc_acceptance
+    schema.include.list: cdc_acceptance
+    table.include.list: cdc_acceptance.rows
+    snapshot.mode: initial
+    decimal.handling.mode: double
+    time.precision.mode: connect
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: false
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable: false
+    transforms: unwrap
+    transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
+    transforms.unwrap.delete.tombstone.handling.mode: delete-to-tombstone
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: cdc-acceptance-elasticsearch-sink
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: cdc-connect
+spec:
+  class: io.confluent.connect.elasticsearch.ElasticsearchSinkConnector
+  tasksMax: 1
+  config:
+    topics: ecommerce_cdc.cdc_acceptance.rows
+    connection.url: http://elasticsearch.search.svc:9200
+    connection.username: ${file:/opt/kafka/external-configuration/es-credentials/credentials.properties:username}
+    connection.password: ${file:/opt/kafka/external-configuration/es-credentials/credentials.properties:password}
+    key.ignore: false
+    schema.ignore: true
+    write.method: INSERT
+    behavior.on.null.values: DELETE
+    behavior.on.malformed.documents: fail
+    max.in.flight.requests: 1
+    transforms: extractKey
+    transforms.extractKey.type: org.apache.kafka.connect.transforms.ExtractField$Key
+    transforms.extractKey.field: id
+    external.resource.usage: INDEX
+    topic.to.external.resource.mapping: ecommerce_cdc.cdc_acceptance.rows:ecommerce_cdc_acceptance_rows
+    errors.tolerance: none
+    errors.log.enable: true
+    errors.log.include.messages: false

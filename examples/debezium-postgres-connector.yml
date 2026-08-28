@@ -1,64 +1,36 @@
+# Kept for compatibility with the original repository layout.
+# The maintained deployment is deploy/connect/postgres-source.yml.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaConnector
 metadata:
-  name: postgres-source-connector
+  name: ecommerce-postgres-source
   namespace: kafka
   labels:
-    strimzi.io/cluster: my-connect-cluster
+    strimzi.io/cluster: cdc-connect
 spec:
   class: io.debezium.connector.postgresql.PostgresConnector
   tasksMax: 1
   config:
-    database.hostname: postgres-postgresql.postgres.svc
+    database.hostname: pg-main-rw.postgresql.svc
     database.port: 5432
-    database.user: debezium_user
-    database.<REDACTED-20260817>: <REDACTED-20260817>
+    database.user: ${file:/opt/kafka/external-configuration/pg-credentials/credentials.properties:username}
+    database.password: ${file:/opt/kafka/external-configuration/pg-credentials/credentials.properties:password}
     database.dbname: ecommerce
     topic.prefix: ecommerce_cdc
     plugin.name: pgoutput
-    # 想捕获的表匹配的列表
-    # 显式声明表和schema, 例如:
-    # table.include.list: orders.order_main,orders.order_item
-    # schema.include.list: public
-    # 使用通配符, 例如: 按 schema 捕获: orders\..*,products\..*
-    # schema.include.list: orders\..*,products\..*
-
-    # 在该数据库内捕获所有变更
-    schema.include.list: .*
-    table.include.list: .*\..*
-
-    # 数值处理 (解决 Base64 问题)
-    # 将 Decimal 转换为 float64，这样 应用 读到就是数字
-    decimal.handling.mode: "double"
-
-    # 消息展平 SMT (解决结构解析问题)
-    # 启用 Debezium 的 ExtractNewRecordState 转换器
-    transforms: unwrap
-    transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
-
-    # ── 2026-08-06 修正：删除事件此前被静默丢弃（实测复现） ──────────────────────
-    #
-    # 原先这两行在 Debezium 3.x 里都已不存在，被合并重命名为下面这一个：
-    #     transforms.unwrap.delete.handling.mode: rewrite
-    #     transforms.unwrap.drop.tombstones: true
-    #
-    # 而 **Kafka Connect 对未知的 SMT 配置不发任何告警**，它们被静默忽略，
-    # 回落到默认值 `tombstone` —— 每个删除事件只产生一条 null value 的 tombstone。
-    #
-    # 与本项目消费者的交互后果（internal/kafka/consumer.go:68）：
-    #     if len(msg.Value) == 0 { return nil }
-    # tombstone 的 Value 为空，直接跳过并提交位移 —— **删除永远同步不到 ES，
-    # 且全程无任何报错**，ES 里留下库中已删除的孤儿文档。
-    # 注意全量重建也修不掉：reindex 只按 DB 现有行写入，不会删除 ES 中的多余文档。
-    #
-    # `rewrite` 的语义是「去掉 tombstone，加 `__deleted: true` 字段」，
-    # 正对应 consumer.go:81 的判断分支。
-    transforms.unwrap.delete.tombstone.handling.mode: rewrite
-
-    # 时间戳处理 (可选)
-    # 将时间戳转为符合 ISO8601 的字符串，方便 ES 自动识别日期, 解决时间戳精度问题 (转换为 Connect 标准格式)
+    publication.name: ecommerce_cdc
+    publication.autocreate.mode: disabled
+    slot.name: ecommerce_cdc
+    schema.include.list: orders,products
+    table.include.list: orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail
+    snapshot.mode: initial
+    decimal.handling.mode: double
+    binary.handling.mode: base64
     time.precision.mode: connect
-
-    # 确保序列化器不带冗余 Schema
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: false
     value.converter: org.apache.kafka.connect.json.JsonConverter
     value.converter.schemas.enable: false
+    transforms: unwrap
+    transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
+    transforms.unwrap.delete.tombstone.handling.mode: delete-to-tombstone

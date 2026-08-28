@@ -1,0 +1,63 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ecommerce-es-reindex
+  namespace: ecommerce
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: ecommerce-es-reindex
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: reindex
+          image: ccr.ccs.tencentyun.com/sumery/postgres-kafka-es-streaming-pipeline:dev
+          imagePullPolicy: Always
+          env:
+            - name: REINDEX_TOPICS
+              value: orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail
+            - name: KAFKA_TOPIC_PREFIX
+              value: ecommerce_cdc.
+            - name: ES_INDEX_PREFIX
+              value: ecommerce_
+            - name: DB_HOST
+              value: pg-main-rw.postgresql.svc
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: ecommerce
+            - name: DB_SSL_MODE
+              value: require
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ecommerce-cdc-postgres
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ecommerce-cdc-postgres
+                  key: password
+            - name: ES_ADDRESSES
+              value: http://elasticsearch.search.svc:9200
+            - name: ES_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ecommerce-cdc-elasticsearch
+                  key: username
+                  optional: true
+            - name: ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ecommerce-cdc-elasticsearch
+                  key: password
+                  optional: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi

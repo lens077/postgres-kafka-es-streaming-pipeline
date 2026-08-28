@@ -1,0 +1,39 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: ecommerce-postgres-source
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: cdc-connect
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  tasksMax: 1
+  autoRestart:
+    enabled: true
+  config:
+    database.hostname: pg-main-rw.postgresql.svc
+    database.port: 5432
+    database.user: ${file:/opt/kafka/external-configuration/pg-credentials/credentials.properties:username}
+    database.password: ${file:/opt/kafka/external-configuration/pg-credentials/credentials.properties:password}
+    database.dbname: ecommerce
+    topic.prefix: ecommerce_cdc
+    plugin.name: pgoutput
+    publication.name: ecommerce_cdc
+    publication.autocreate.mode: disabled
+    slot.name: ecommerce_cdc
+    slot.drop.on.stop: false
+    schema.include.list: orders,products
+    table.include.list: orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail
+    snapshot.mode: initial
+    decimal.handling.mode: double
+    binary.handling.mode: base64
+    time.precision.mode: connect
+    tombstones.on.delete: true
+    key.converter: org.apache.kafka.connect.json.JsonConverter
+    key.converter.schemas.enable: false
+    value.converter: org.apache.kafka.connect.json.JsonConverter
+    value.converter.schemas.enable: false
+    transforms: unwrap
+    transforms.unwrap.type: io.debezium.transforms.ExtractNewRecordState
+    # ES Sink requires a null value so DELETE uses the Kafka key as the ES _id.
+    transforms.unwrap.delete.tombstone.handling.mode: delete-to-tombstone

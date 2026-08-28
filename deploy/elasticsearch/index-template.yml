@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ecommerce-es-index-bootstrap
+  namespace: search
+data:
+  bootstrap.sh: |
+    #!/usr/bin/env sh
+    set -eu
+    auth=""
+    if [ -n "${ES_USERNAME:-}" ]; then
+      auth="-u ${ES_USERNAME}:${ES_PASSWORD}"
+    fi
+    curl -fsS $auth -X PUT "${ES_URL}/_index_template/ecommerce-cdc-v1" \
+      -H 'Content-Type: application/json' \
+      --data-binary @- <<'JSON'
+    {
+      "index_patterns": ["ecommerce_*"] ,
+      "priority": 100,
+      "template": {
+        "settings": {
+          "index.number_of_shards": 1,
+          "index.number_of_replicas": 0
+        },
+        "mappings": {
+          "dynamic": true,
+          "dynamic_templates": [
+            {
+              "ids_as_keywords": {
+                "match": "*_id",
+                "mapping": {"type": "keyword"}
+              }
+            },
+            {
+              "timestamps_as_dates": {
+                "match": "*_at",
+                "mapping": {"type": "date", "format": "strict_date_optional_time||epoch_millis"}
+              }
+            }
+          ],
+          "properties": {
+            "id": {"type": "long"}
+          }
+        }
+      }
+    }
+    JSON
+    for index in \
+      ecommerce_orders_order_main \
+      ecommerce_orders_order_item \
+      ecommerce_orders_order_log \
+      ecommerce_products_skus \
+      ecommerce_products_spus \
+      ecommerce_products_sale_detail; do
+      code=$(curl -sS -o /tmp/es-response -w '%{http_code}' $auth -X PUT "${ES_URL}/${index}")
+      if [ "$code" != "200" ] && [ "$code" != "400" ]; then
+        cat /tmp/es-response >&2
+        exit 1
+      fi
+    done

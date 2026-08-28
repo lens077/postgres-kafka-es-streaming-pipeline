@@ -21,6 +21,8 @@ type Indexer struct {
 	es           *elasticsearch.TypedClient
 	bulkIndexers []esutil.BulkIndexer
 	checkedIndex sync.Map // 缓存已确认存在的索引名
+	failureMu    sync.Mutex
+	failures     []error
 }
 
 func NewIndexer(es *elasticsearch.TypedClient) (*Indexer, error) {
@@ -58,26 +60,32 @@ func (i *Indexer) bulkIndexerFor(docID string) esutil.BulkIndexer {
 	return i.bulkIndexers[shardForDocumentID(docID, len(i.bulkIndexers))]
 }
 
-// EnsureIndex 动态检查并创建索引（含基础 Mapping）
-func (i *Indexer) EnsureIndex(ctx context.Context, indexName string) {
+func (i *Indexer) EnsureIndex(ctx context.Context, indexName string) error {
 	if _, ok := i.checkedIndex.Load(indexName); ok {
-		return
+		return nil
 	}
 
-	exists, _ := i.es.Indices.Exists(indexName).Do(ctx)
+	exists, err := i.es.Indices.Exists(indexName).Do(ctx)
+	if err != nil {
+		return fmt.Errorf("check index %s: %w", indexName, err)
+	}
 	if !exists {
-		log.Printf("Dynamic creation: index %s not found, creating...", indexName)
-		// 注意：实际生产中建议配合 ES Index Template 使用，此处仅做兜底创建
-		_, err := i.es.Indices.Create(indexName).Do(ctx)
-		if err != nil {
-			log.Printf("Error creating index %s: %v", indexName, err)
-		}
+		return fmt.Errorf("index %s does not exist; run the index bootstrap first", indexName)
 	}
 	i.checkedIndex.Store(indexName, true)
+	return nil
+}
+
+func (i *Indexer) recordFailure(err error) {
+	i.failureMu.Lock()
+	defer i.failureMu.Unlock()
+	i.failures = append(i.failures, err)
 }
 
 func (i *Indexer) IndexDocument(ctx context.Context, index string, doc map[string]interface{}) error {
-	i.EnsureIndex(ctx, index)
+	if err := i.EnsureIndex(ctx, index); err != nil {
+		return err
+	}
 
 	id, ok := doc["id"]
 	if !ok {
@@ -92,7 +100,12 @@ func (i *Indexer) IndexDocument(ctx context.Context, index string, doc map[strin
 		DocumentID: documentID,
 		Body:       bytes.NewReader(body),
 		OnFailure: func(ctx context.Context, item esutil.BulkIndexerItem, res esutil.BulkIndexerResponseItem, err error) {
-			log.Printf("Bulk Error [%s]: %s", res.Error.Type, res.Error.Reason)
+			if err == nil {
+				err = fmt.Errorf("%s: %s", res.Error.Type, res.Error.Reason)
+			}
+			failure := fmt.Errorf("index %s document %s: %w", index, documentID, err)
+			i.recordFailure(failure)
+			log.Printf("Bulk error: %v", failure)
 		},
 	})
 }
@@ -113,22 +126,24 @@ func (i *Indexer) IndexDocument(ctx context.Context, index string, doc map[strin
 // IndexDocument 和 DeleteDocument 都按 FNV-1a(docID) % 4 路由到相同的单 worker
 // BulkIndexer。因此同一文档的操作会在同一条队列内按加入顺序发送，不同文档仍可并行。
 func (i *Indexer) DeleteDocument(ctx context.Context, index string, docID string) error {
-	i.EnsureIndex(ctx, index)
+	if err := i.EnsureIndex(ctx, index); err != nil {
+		return err
+	}
 
 	return i.bulkIndexerFor(docID).Add(ctx, esutil.BulkIndexerItem{
 		Action:     "delete",
 		Index:      index,
 		DocumentID: docID,
 		OnFailure: func(ctx context.Context, item esutil.BulkIndexerItem, res esutil.BulkIndexerResponseItem, err error) {
-			// 文档不存在 == 已经是想要的终态，不是错误
 			if res.Status == 404 || res.Result == "not_found" {
 				return
 			}
-			if err != nil {
-				log.Printf("Bulk delete error [%s/_doc/%s]: %v", index, docID, err)
-				return
+			if err == nil {
+				err = fmt.Errorf("%s: %s", res.Error.Type, res.Error.Reason)
 			}
-			log.Printf("Bulk delete error [%s/_doc/%s]: %s %s", index, docID, res.Error.Type, res.Error.Reason)
+			failure := fmt.Errorf("delete %s document %s: %w", index, docID, err)
+			i.recordFailure(failure)
+			log.Printf("Bulk delete error: %v", failure)
 		},
 	})
 }
@@ -141,5 +156,8 @@ func (i *Indexer) Close() error {
 			errs = append(errs, fmt.Errorf("close bulk indexer shard %d: %w", shard, err))
 		}
 	}
+	i.failureMu.Lock()
+	errs = append(errs, i.failures...)
+	i.failureMu.Unlock()
 	return errors.Join(errs...)
 }
