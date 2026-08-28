@@ -83,6 +83,16 @@ ES_URL='<实际 Elasticsearch URL>' \
 ./scripts/preflight.sh
 ```
 
+Kafka 如果是 Strimzi 管理的集群，渲染基础清单；如果是 node3 宿主机或其他外部 Kafka，先修改 EndpointSlice 地址并渲染 overlay：
+
+```bash
+./scripts/render.sh strimzi-kafka > /tmp/cdc-connect.yml
+KAFKA_EXTERNAL_IP='<实际 Kafka IP>' \
+  ./scripts/render.sh external-kafka > /tmp/cdc-connect-external.yml
+```
+
+外部 Kafka 不只要开放 bootstrap `9092`，其 `advertised.listeners` 返回的 broker 地址也必须能从 Kafka Connect Pod 访问。
+
 通过后执行：
 
 ```bash

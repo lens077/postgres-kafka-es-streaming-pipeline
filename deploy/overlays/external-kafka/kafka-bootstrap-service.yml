@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: external-kafka-bootstrap
+  namespace: kafka
+spec:
+  ports:
+    - name: kafka
+      port: 9092
+      targetPort: 9092
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: external-kafka-bootstrap-1
+  namespace: kafka
+  labels:
+    kubernetes.io/service-name: external-kafka-bootstrap
+addressType: IPv4
+ports:
+  - name: kafka
+    protocol: TCP
+    port: 9092
+endpoints:
+  # Replace with the routable Kafka host IP. Kafka advertised.listeners must
+  # also be reachable from the Kafka Connect Pod.
+  - addresses:
+      - 192.0.2.1
