@@ -144,8 +144,8 @@ func TestDockerCDCConnectorContract(t *testing.T) {
 
 	topics := splitCSV(configString(t, sink, "topics"))
 	mappings := parseMappings(t, configString(t, sink, "topic.to.external.resource.mapping"))
-	if len(topics) != 6 || len(mappings) != len(topics) {
-		t.Fatalf("Docker sink has %d topics and %d mappings, want six of each", len(topics), len(mappings))
+	if len(topics) != 7 || len(mappings) != len(topics) {
+		t.Fatalf("Docker sink has %d topics and %d mappings, want seven of each", len(topics), len(mappings))
 	}
 	for _, topic := range topics {
 		if mappings[topic] == "" {
@@ -158,8 +158,8 @@ func TestDockerES9IKMappingContract(t *testing.T) {
 	sink := loadJSONConfig(t, "../deploy/docker-node3/connectors/elasticsearch-sink.json")
 	indexMappings := loadJSONConfig(t, "../deploy/docker-node3/index-mappings.json")
 	topicMappings := parseMappings(t, configString(t, sink, "topic.to.external.resource.mapping"))
-	if len(indexMappings) != 6 {
-		t.Fatalf("index mapping count = %d, want 6", len(indexMappings))
+	if len(indexMappings) != 7 {
+		t.Fatalf("index mapping count = %d, want 7", len(indexMappings))
 	}
 	expectedAliases := make(map[string]struct{}, len(topicMappings))
 	for topic, alias := range topicMappings {
@@ -202,6 +202,10 @@ func TestDockerES9IKMappingContract(t *testing.T) {
 		"ecommerce_products_sale_detail": {
 			"id", "order_no", "merchant_id", "spu_id", "sku_id", "category_id", "brand_id", "quantity", "price", "total_amount",
 			"type", "paid_at", "dt", "created_at",
+		},
+		// 搜索策展投影：列真相源是 ecommerce 仓 products.search_catalog（migration 00005）。
+		"ecommerce_catalog_products": {
+			"id", "spu_code", "name", "description", "status", "main_media_url", "merchant_id", "price", "sale_count", "updated_at",
 		},
 	}
 

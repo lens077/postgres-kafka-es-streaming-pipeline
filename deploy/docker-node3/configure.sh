@@ -159,6 +159,7 @@ aliases=(
   ecommerce_products_skus
   ecommerce_products_spus
   ecommerce_products_sale_detail
+  ecommerce_catalog_products
 )
 for alias in "${aliases[@]}"; do
   index="${alias}_v1"

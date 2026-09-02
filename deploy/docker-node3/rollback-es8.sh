@@ -58,8 +58,8 @@ version=$(curl -fsS --netrc-file "$es_netrc" http://127.0.0.1:9200 \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"]["number"])')
 [[ "$version" == 8.19.20 ]] || { echo "rollback returned Elasticsearch $version" >&2; exit 1; }
 
-tables=(orders.order_main orders.order_item orders.order_log products.skus products.spus products.sale_detail)
-aliases=(ecommerce_orders_order_main ecommerce_orders_order_item ecommerce_orders_order_log ecommerce_products_skus ecommerce_products_spus ecommerce_products_sale_detail)
+tables=(orders.order_main orders.order_item orders.order_log products.skus products.spus products.sale_detail products.search_catalog)
+aliases=(ecommerce_orders_order_main ecommerce_orders_order_item ecommerce_orders_order_log ecommerce_products_skus ecommerce_products_spus ecommerce_products_sale_detail ecommerce_catalog_products)
 for i in "${!tables[@]}"; do
   converged=false
   for _ in $(seq 1 90); do

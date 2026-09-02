@@ -109,7 +109,7 @@ services:
     group_add:
       - "0"
     environment:
-      REINDEX_TOPICS: orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail
+      REINDEX_TOPICS: orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail,products.search_catalog
       KAFKA_TOPIC_PREFIX: ecommerce_cdc.
       ES_INDEX_PREFIX: ecommerce_
       ES_ADDRESSES: http://elasticsearch:9200

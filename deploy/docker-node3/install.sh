@@ -135,7 +135,8 @@ for topic in \
   ecommerce_cdc.orders.order_log \
   ecommerce_cdc.products.skus \
   ecommerce_cdc.products.spus \
-  ecommerce_cdc.products.sale_detail; do
+  ecommerce_cdc.products.sale_detail \
+  ecommerce_cdc.products.search_catalog; do
   create_topic "$topic" 3 delete
 done
 

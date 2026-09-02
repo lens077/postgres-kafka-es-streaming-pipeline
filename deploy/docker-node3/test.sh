@@ -27,6 +27,7 @@ tables=(
   products.skus
   products.spus
   products.sale_detail
+  products.search_catalog
 )
 aliases=(
   ecommerce_orders_order_main
@@ -35,6 +36,7 @@ aliases=(
   ecommerce_products_skus
   ecommerce_products_spus
   ecommerce_products_sale_detail
+  ecommerce_catalog_products
 )
 
 es_curl() {

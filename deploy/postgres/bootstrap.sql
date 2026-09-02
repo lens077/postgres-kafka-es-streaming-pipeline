@@ -6,7 +6,8 @@ CREATE PUBLICATION ecommerce_cdc FOR TABLE
   orders.order_log,
   products.skus,
   products.spus,
-  products.sale_detail;
+  products.sale_detail,
+  products.search_catalog;
 
 GRANT USAGE ON SCHEMA orders, products TO debezium_user;
 GRANT SELECT ON ALL TABLES IN SCHEMA orders, products TO debezium_user;

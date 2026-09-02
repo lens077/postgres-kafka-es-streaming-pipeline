@@ -110,6 +110,7 @@ aliases=(
   ecommerce_products_skus
   ecommerce_products_spus
   ecommerce_products_sale_detail
+  ecommerce_catalog_products
 )
 tables=(
   orders.order_main
@@ -118,6 +119,7 @@ tables=(
   products.skus
   products.spus
   products.sale_detail
+  products.search_catalog
 )
 
 for alias in "${aliases[@]}"; do

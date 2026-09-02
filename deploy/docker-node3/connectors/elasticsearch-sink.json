@@ -1,7 +1,7 @@
 {
   "connector.class": "io.confluent.connect.elasticsearch.ElasticsearchSinkConnector",
   "tasks.max": "1",
-  "topics": "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail",
+  "topics": "ecommerce_cdc.orders.order_main,ecommerce_cdc.orders.order_item,ecommerce_cdc.orders.order_log,ecommerce_cdc.products.skus,ecommerce_cdc.products.spus,ecommerce_cdc.products.sale_detail,ecommerce_cdc.products.search_catalog",
   "connection.url": "http://elasticsearch:9200",
   "connection.username": "${file:/run/cdc-secrets/elasticsearch.properties:username}",
   "connection.password": "${file:/run/cdc-secrets/elasticsearch.properties:password}",
@@ -16,7 +16,7 @@
   "transforms.extractKey.type": "org.apache.kafka.connect.transforms.ExtractField$Key",
   "transforms.extractKey.field": "id",
   "external.resource.usage": "ALIAS_INDEX",
-  "topic.to.external.resource.mapping": "ecommerce_cdc.orders.order_main:ecommerce_orders_order_main,ecommerce_cdc.orders.order_item:ecommerce_orders_order_item,ecommerce_cdc.orders.order_log:ecommerce_orders_order_log,ecommerce_cdc.products.skus:ecommerce_products_skus,ecommerce_cdc.products.spus:ecommerce_products_spus,ecommerce_cdc.products.sale_detail:ecommerce_products_sale_detail",
+  "topic.to.external.resource.mapping": "ecommerce_cdc.orders.order_main:ecommerce_orders_order_main,ecommerce_cdc.orders.order_item:ecommerce_orders_order_item,ecommerce_cdc.orders.order_log:ecommerce_orders_order_log,ecommerce_cdc.products.skus:ecommerce_products_skus,ecommerce_cdc.products.spus:ecommerce_products_spus,ecommerce_cdc.products.sale_detail:ecommerce_products_sale_detail,ecommerce_cdc.products.search_catalog:ecommerce_catalog_products",
   "batch.size": "2000",
   "bulk.size.bytes": "5242880",
   "max.buffered.records": "10000",

@@ -14,7 +14,7 @@
   "slot.name": "ecommerce_cdc",
   "slot.drop.on.stop": "false",
   "schema.include.list": "orders,products",
-  "table.include.list": "orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail",
+  "table.include.list": "orders.order_main,orders.order_item,orders.order_log,products.skus,products.spus,products.sale_detail,products.search_catalog",
   "snapshot.mode": "initial",
   "decimal.handling.mode": "double",
   "binary.handling.mode": "base64",
