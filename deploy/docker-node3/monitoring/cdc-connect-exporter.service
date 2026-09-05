@@ -1,0 +1,22 @@
+[Unit]
+Description=Kafka Connect REST status exporter for the ecommerce CDC chain
+Documentation=file:/home/docker/ecommerce-cdc/RUNBOOK.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+Environment=CDC_CONNECT_URL=http://127.0.0.1:8083
+Environment=CDC_EXPORTER_HOST=127.0.0.1
+Environment=CDC_EXPORTER_PORT=9405
+ExecStart=/usr/bin/python3 /usr/local/bin/cdc-connect-exporter.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

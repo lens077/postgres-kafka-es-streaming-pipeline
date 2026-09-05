@@ -14,4 +14,8 @@
 - [x] 在 node3 部署 Elasticsearch `9.4.5` + `analysis-ik` `9.4.5`，完成独立全量重建和 alias 原子切换。
 - [x] 通过 IK、六表计数、bigint、CRUD、删除、快速顺序、Connect 重启、slot 和 Kafka offset/lag 验收。
 - [x] 实际回档到 ES `8.19.20` + Sink `15.1.3`，通过基线验收后再次升级并复验 ES9。
+- [x] 固化 `products.search_catalog` 的 PG 完整重算、七表清单、搜索单独 ES 重建、alias 状态记录/回退、完整 partition lag、source offset/snapshot、Sink fail-stop/原 offset 重放与逐文档 live 契约检查手顺。
+- [x] 2026-09-06 修复复制槽三次丢失的根因：Patroni 删除未声明逻辑槽 → `patronictl edit-config` 声明 `slots.ecommerce_cdc` 永久逻辑槽；按 RUNBOOK §6.3 在真实事故上完成 source offset 重置与重快照（故障后零写入，省略第 5/8 步），node3 有序重启后槽存活、task 全 RUNNING、lag 0、增量 2.4s。
+- [x] 2026-09-06 上线 CDC 链告警 `deploy/docker-node3/monitoring/`：`cdc-connect-exporter` + `/infra/targets/kafka/cdc-connect.yml` + `/infra/rules/ecommerce-cdc.yml`（12 条：task 状态 / 复制槽 / Sink lag），暂停 Source 触发测试到达 Alertmanager；手顺见 RUNBOOK §11。
+- [ ] 在 node3 执行剩余故障注入演练：ES 暂停、Sink malformed fail-stop、alias 回退（source slot/offset 重建已于 2026-09-06 在真实事故上验证），并把证据追加到 `VALIDATION.md`。
 - [ ] 上游发布正式支持 Elasticsearch 9 的 Sink 后，重新执行兼容性与回档验收，再替换 PR #940 快照。

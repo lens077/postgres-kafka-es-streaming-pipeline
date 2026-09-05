@@ -1,0 +1,5 @@
+# cdc-connect (Kafka Connect REST status exporter) @ node3
+# 安装位置：/infra/targets/kafka/cdc-connect.yml —— 复用 Pigsty 的 kafka job（file_sd），
+# 不改 /infra/prometheus.yml。标签沿用 kf-main 集群，ins 区分为 cdc-connect。
+- labels: { ip: 10.10.21.172 , ins: cdc-connect , cls: kf-main , instance: 127.0.0.1:9405 }
+  targets: [ 127.0.0.1:9405 ]
