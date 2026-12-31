@@ -1,6 +1,6 @@
 # 默认值
 VERSION ?= dev
-GOIMAGE ?= golang:1.25.8-alpine3.22
+GOIMAGE ?= golang:1.27.5-alpine3.24
 GOOS ?= linux
 GOARCH ?= arm64
 CGOENABLED ?= 0
