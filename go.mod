@@ -1,6 +1,6 @@
 module postgres-kafka-es-streaming-pipeline
 
-go 1.26.1
+go 1.27.5
 
 require (
 	github.com/elastic/go-elasticsearch/v9 v9.3.3
